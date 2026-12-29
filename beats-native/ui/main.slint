@@ -115,10 +115,12 @@ export component BeatsWindow inherits Window {
     in-out property <int> lyrics-matched-count: 0;
     in-out property <bool> lyrics-folder-missing: false;
     in-out property <[SongLyricItem]> songs-with-lyrics;
+    in-out property <int> theme-style: 0; // 0 = Current, 1 = Album Art
     in-out property <bool> match-album-art: true;
     in-out property <int> selected-swatch: 0;
     in-out property <int> lyrics-font-style: 0;
     in-out property <int> lyrics-font-percent: 145;
+    in-out property <int> settings-spacing: 24;
     in-out property <bool> duplicates-scanned: false;
     in-out property <int> duplicate-group-count: 0;
     in-out property <int> duplicate-extra-count: 0;
@@ -162,6 +164,8 @@ export component BeatsWindow inherits Window {
     callback match-album-art-changed(bool);
     callback accent-swatch-selected(int);
     callback now-playing-bg-changed(int);
+    callback theme-style-changed(int);
+    callback settings-spacing-changed(int);
     callback play-library();
     callback play-track(int);
     callback open-album(int);
@@ -399,9 +403,11 @@ export component BeatsWindow inherits Window {
                     duplicate-rows: root.duplicate-rows;
                     lyrics-font-style <=> root.lyrics-font-style;
                     lyrics-font-percent <=> root.lyrics-font-percent;
+                    theme-style <=> root.theme-style;
                     match-album-art <=> root.match-album-art;
                     selected-swatch <=> root.selected-swatch;
                     now-playing-bg <=> root.now-playing-bg;
+                    settings-spacing <=> root.settings-spacing;
                     view-animation => { root.show-about = true; }
                     toggle-theme => {
                         Palette.color-scheme = Theme.dark-mode ? ColorScheme.dark : ColorScheme.light;
@@ -425,6 +431,11 @@ export component BeatsWindow inherits Window {
                         root.accent-swatch-selected(idx);
                     }
                     now-playing-bg-changed(mode) => { root.now-playing-bg-changed(mode); }
+                    theme-style-changed(style) => {
+                        Theme.theme-style-album-art = (style == 1);
+                        root.theme-style-changed(style);
+                    }
+                    settings-spacing-changed(px) => { root.settings-spacing-changed(px); }
                 }
 
                 // Non-blocking error/status notice above the bottom player bar

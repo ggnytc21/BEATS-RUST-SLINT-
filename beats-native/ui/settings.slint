@@ -387,6 +387,8 @@ export component SettingsView inherits Rectangle {
     callback match-album-art-changed(bool);
     callback accent-swatch-selected(int);
     callback now-playing-bg-changed(int);
+    callback theme-style-changed(int);
+    callback settings-spacing-changed(int);
 
     // Offline library folder state (persisted in state.json).
     in property <string> music-folder: "";
@@ -423,11 +425,14 @@ export component SettingsView inherits Rectangle {
     in-out property <int> lyrics-font-percent: 145; // 80..=400; default matches screenshot
 
     // Appearance state (synced with Theme global and persisted in state.json).
+    in-out property <int> theme-style: 0; // 0 = Current, 1 = Album Art
     in-out property <bool> match-album-art: true;
     in-out property <int> selected-swatch: 0;
     in-out property <int> now-playing-bg: 0; // 0 = Blur cover, 1 = Colour gradient
+    in-out property <int> settings-spacing: 24; // 8..=64 px between settings sections
 
     property <float> font-slider-ratio: max(0.0, min(1.0, (root.lyrics-font-percent - 80.0) / 320.0));
+    property <float> spacing-slider-ratio: max(0.0, min(1.0, (root.settings-spacing - 8.0) / 56.0));
     property <string> preview-font-family:
         root.lyrics-font-style == 1 ? "Arial"
         : root.lyrics-font-style == 3 ? "Trebuchet MS"
@@ -488,7 +493,7 @@ export component SettingsView inherits Rectangle {
                 padding-bottom: 36px;
                 padding-left: 28px;
                 padding-right: 28px;
-        spacing: 24px;
+                spacing: root.settings-spacing * 1px;
 
         // 1. Page title & subtitle
         VerticalLayout {
@@ -1618,7 +1623,7 @@ export component SettingsView inherits Rectangle {
                         Hairline {}
                     }
 
-                    // Row 2: Theme Style (Current only)
+                    // Row 2: Theme Style (Current / Album Art)
                     HorizontalLayout {
                         padding: 20px;
                         spacing: 16px;
@@ -1636,7 +1641,9 @@ export component SettingsView inherits Rectangle {
                             }
 
                             Text {
-                                text: "Keep the Current theme.";
+                                text: root.theme-style == 1
+                                    ? "Entire UI follows the active album art or selected accent color."
+                                    : "Keep the Current neutral theme.";
                                 font-size: 12px;
                                 color: Theme.text-secondary;
                                 wrap: word-wrap;
@@ -1654,12 +1661,24 @@ export component SettingsView inherits Rectangle {
 
                                 style-seg := HorizontalLayout {
                                     padding: 4px;
+                                    spacing: 4px;
 
                                     Rectangle {
                                         height: 30px;
                                         width: cur-opt.preferred-width;
                                         border-radius: 7px;
-                                        background: Theme.bg-segment-on;
+                                        background: root.theme-style == 0 ? Theme.bg-segment-on : transparent;
+
+                                        TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                if root.theme-style != 0 {
+                                                    root.theme-style = 0;
+                                                    Theme.theme-style-album-art = false;
+                                                    root.theme-style-changed(0);
+                                                }
+                                            }
+                                        }
 
                                         cur-opt := HorizontalLayout {
                                             padding-left: 14px;
@@ -1669,8 +1688,40 @@ export component SettingsView inherits Rectangle {
                                             Text {
                                                 text: "Current";
                                                 font-size: 12.5px;
-                                                font-weight: 700;
-                                                color: Theme.text-primary;
+                                                font-weight: root.theme-style == 0 ? 700 : 500;
+                                                color: root.theme-style == 0 ? Theme.text-primary : Theme.text-secondary;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        height: 30px;
+                                        width: art-opt.preferred-width;
+                                        border-radius: 7px;
+                                        background: root.theme-style == 1 ? Theme.bg-segment-on : transparent;
+
+                                        TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                if root.theme-style != 1 {
+                                                    root.theme-style = 1;
+                                                    Theme.theme-style-album-art = true;
+                                                    root.theme-style-changed(1);
+                                                }
+                                            }
+                                        }
+
+                                        art-opt := HorizontalLayout {
+                                            padding-left: 14px;
+                                            padding-right: 14px;
+                                            alignment: center;
+
+                                            Text {
+                                                text: "Album Art";
+                                                font-size: 12.5px;
+                                                font-weight: root.theme-style == 1 ? 700 : 500;
+                                                color: root.theme-style == 1 ? Theme.accent : Theme.text-secondary;
                                                 vertical-alignment: center;
                                             }
                                         }
@@ -1915,6 +1966,169 @@ export component SettingsView inherits Rectangle {
                                     root.selected-swatch = 5;
                                     root.accent-swatch-selected(5);
                                 }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        Hairline {}
+                    }
+
+                    // Row 4: Settings Spacing (8..=64 px between settings sections)
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 14px;
+
+                        HorizontalLayout {
+                            spacing: 16px;
+                            alignment: space-between;
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+
+                                Text {
+                                    text: "Settings Spacing";
+                                    font-size: 14px;
+                                    font-weight: 700;
+                                    color: Theme.text-primary;
+                                }
+
+                                Text {
+                                    text: "Adjust the vertical space between sections on this Settings page.";
+                                    font-size: 12px;
+                                    color: Theme.text-secondary;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+
+                                Rectangle {
+                                    height: 28px;
+                                    width: spacing-badge.preferred-width + 20px;
+                                    border-radius: 8px;
+                                    background: Theme.bg-card-inset;
+                                    border-width: 1px;
+                                    border-color: Theme.border-subtle;
+
+                                    spacing-badge := Text {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        text: "\{root.settings-spacing} px";
+                                        font-size: 12px;
+                                        font-weight: 700;
+                                        color: Theme.accent;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+
+                            SizePresetPill {
+                                label: "Compact";
+                                active: root.settings-spacing == 12;
+                                clicked => {
+                                    root.settings-spacing = 12;
+                                    root.settings-spacing-changed(12);
+                                }
+                            }
+                            SizePresetPill {
+                                label: "Default";
+                                active: root.settings-spacing == 24;
+                                clicked => {
+                                    root.settings-spacing = 24;
+                                    root.settings-spacing-changed(24);
+                                }
+                            }
+                            SizePresetPill {
+                                label: "Relaxed";
+                                active: root.settings-spacing == 36;
+                                clicked => {
+                                    root.settings-spacing = 36;
+                                    root.settings-spacing-changed(36);
+                                }
+                            }
+                            SizePresetPill {
+                                label: "Wide";
+                                active: root.settings-spacing == 48;
+                                clicked => {
+                                    root.settings-spacing = 48;
+                                    root.settings-spacing-changed(48);
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+
+                            Text {
+                                text: "8px";
+                                font-size: 11px;
+                                font-weight: 600;
+                                color: Theme.text-muted;
+                                vertical-alignment: center;
+                            }
+
+                            spacing-slider := Rectangle {
+                                horizontal-stretch: 1;
+                                height: 22px;
+                                background: transparent;
+
+                                Rectangle {
+                                    x: 0px;
+                                    y: (parent.height - 4px) / 2;
+                                    width: parent.width;
+                                    height: 4px;
+                                    border-radius: 2px;
+                                    background: Theme.slider-track;
+                                }
+
+                                Rectangle {
+                                    x: 0px;
+                                    y: (parent.height - 4px) / 2;
+                                    width: parent.width * root.spacing-slider-ratio;
+                                    height: 4px;
+                                    border-radius: 2px;
+                                    background: Theme.accent;
+                                }
+
+                                Rectangle {
+                                    x: (parent.width - 12px) * root.spacing-slider-ratio;
+                                    y: (parent.height - 12px) / 2;
+                                    width: 12px;
+                                    height: 12px;
+                                    border-radius: 6px;
+                                    background: Theme.vol-thumb;
+                                }
+
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    pointer-event(ev) => {
+                                        if (parent.width > 0px && (ev.kind == PointerEventKind.down || ev.kind == PointerEventKind.up || (self.pressed && ev.kind == PointerEventKind.move))) {
+                                            root.settings-spacing = max(8, min(64, round(8.0 + max(0.0, min(1.0, self.mouse-x / parent.width)) * 56.0)));
+                                            if (ev.kind == PointerEventKind.down || ev.kind == PointerEventKind.up) {
+                                                root.settings-spacing-changed(root.settings-spacing);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: "64px";
+                                font-size: 11px;
+                                font-weight: 600;
+                                color: Theme.text-muted;
+                                vertical-alignment: center;
                             }
                         }
                     }

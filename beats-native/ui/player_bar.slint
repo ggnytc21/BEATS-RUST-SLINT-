@@ -283,7 +283,7 @@ export component PlayerBar inherits Rectangle {
                     IconHeart {
                         width: 18px;
                         height: 18px;
-                        always-glass: true;
+                        always-glass: !root.is-favourite;
                         filled: root.is-favourite;
                         icon-color: root.is-favourite ? Theme.accent : Theme.text-secondary;
                     }
@@ -310,6 +310,7 @@ export component PlayerBar inherits Rectangle {
                         IconShuffle {
                             width: 17px;
                             height: 17px;
+                            glass: !root.shuffle-on;
                             active: root.shuffle-on;
                             icon-color: root.shuffle-on ? Theme.accent : Theme.text-secondary;
                         }
@@ -322,9 +323,10 @@ export component PlayerBar inherits Rectangle {
                         size: 32px;
                         clicked => { root.prev-track(); }
                         IconPrev {
+                            glass: false;
                             width: 17px;
                             height: 17px;
-                            icon-color: Theme.text-primary;
+                            icon-color: Theme.accent;
                         }
                     }
                 }
@@ -383,13 +385,13 @@ export component PlayerBar inherits Rectangle {
                         VerticalLayout {
                             alignment: center;
                             if !root.is-playing : IconPlay {
-                                glass: true;
+                                glass: false;
                                 width: 17px;
                                 height: 17px;
                                 icon-color: Theme.play-btn-fg;
                             }
                             if root.is-playing : IconPause {
-                                glass: true;
+                                glass: false;
                                 width: 17px;
                                 height: 17px;
                                 icon-color: Theme.play-btn-fg;
@@ -404,9 +406,10 @@ export component PlayerBar inherits Rectangle {
                         size: 32px;
                         clicked => { root.next-track(); }
                         IconNext {
+                            glass: false;
                             width: 17px;
                             height: 17px;
-                            icon-color: Theme.text-primary;
+                            icon-color: Theme.accent;
                         }
                     }
                 }
@@ -424,6 +427,7 @@ export component PlayerBar inherits Rectangle {
                             IconRepeat {
                                 width: 17px;
                                 height: 17px;
+                                glass: root.repeat-mode == 0;
                                 active: root.repeat-mode > 0;
                                 icon-color: root.repeat-mode > 0 ? Theme.accent : Theme.text-secondary;
                             }
@@ -507,6 +511,7 @@ export component PlayerBar inherits Rectangle {
                     IconLyrics {
                         width: 18px;
                         height: 18px;
+                        glass: !root.lyrics-open;
                         active: root.lyrics-open;
                         icon-color: root.lyrics-open ? Theme.accent : Theme.text-secondary;
                     }

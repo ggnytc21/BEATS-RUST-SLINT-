@@ -168,7 +168,7 @@ export component IconHeart inherits Rectangle {
     height: 18px;
     background: transparent;
 
-    property <bool> show-glass: root.filled || root.always-glass;
+    property <bool> show-glass: root.always-glass;
 
     if root.show-glass : Image {
         width: parent.width * 1.28;
@@ -186,7 +186,7 @@ export component IconHeart inherits Rectangle {
         height: parent.height;
         viewbox-width: 24;
         viewbox-height: 24;
-        fill: transparent;
+        fill: root.filled ? root.icon-color : transparent;
         stroke: root.icon-color;
         stroke-width: root.icon-stroke;
         stroke-line-cap: round;

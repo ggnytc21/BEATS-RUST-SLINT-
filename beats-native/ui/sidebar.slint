@@ -1,5 +1,4 @@
 import { Theme } from "tokens.slint";
-import { SidebarLogo } from "logo.slint";
 import {
     IconSearch, IconHome, IconMusic, IconDisc, IconUsers,
     IconClock, IconHeart, IconPlaylist, IconSun, IconMoon, IconSettings,
@@ -100,7 +99,19 @@ export component Sidebar inherits Rectangle {
             spacing: 10px;
             alignment: start;
 
-            SidebarLogo { dark: Theme.dark-mode; }
+            Rectangle {
+                width: 38px;
+                height: 38px;
+                border-radius: 10px;
+                clip: true;
+
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: @image-url("../assets/icons/beats.png");
+                    image-fit: ImageFit.cover;
+                }
+            }
 
             Text {
                 text: "Beats";
@@ -163,7 +174,7 @@ export component Sidebar inherits Rectangle {
 
         Rectangle { height: 10px; }
 
-        // Primary navigation with 3D liquid-glass icons
+        // Primary navigation with 3D liquid-glass icons (active icon tints to Theme.accent)
         NavItem {
             label: "Home";
             active: root.active-nav == "home";
@@ -171,6 +182,7 @@ export component Sidebar inherits Rectangle {
             IconHome {
                 width: 18px;
                 height: 18px;
+                glass: root.active-nav != "home";
                 icon-color: root.active-nav == "home" ? Theme.accent : Theme.text-secondary;
             }
         }
@@ -184,6 +196,7 @@ export component Sidebar inherits Rectangle {
             IconMusic {
                 width: 18px;
                 height: 18px;
+                glass: root.active-nav != "songs";
                 active: root.active-nav == "songs";
                 icon-color: root.active-nav == "songs" ? Theme.accent : Theme.text-secondary;
             }
@@ -196,6 +209,7 @@ export component Sidebar inherits Rectangle {
             IconDisc {
                 width: 18px;
                 height: 18px;
+                glass: root.active-nav != "albums";
                 icon-color: root.active-nav == "albums" ? Theme.accent : Theme.text-secondary;
             }
         }
@@ -207,6 +221,7 @@ export component Sidebar inherits Rectangle {
             IconUsers {
                 width: 18px;
                 height: 18px;
+                glass: root.active-nav != "artists";
                 icon-color: root.active-nav == "artists" ? Theme.accent : Theme.text-secondary;
             }
         }
@@ -218,6 +233,7 @@ export component Sidebar inherits Rectangle {
             IconClock {
                 width: 18px;
                 height: 18px;
+                glass: root.active-nav != "recent";
                 icon-color: root.active-nav == "recent" ? Theme.accent : Theme.text-secondary;
             }
         }
@@ -229,8 +245,8 @@ export component Sidebar inherits Rectangle {
             IconHeart {
                 width: 18px;
                 height: 18px;
-                always-glass: true;
-                filled: true;
+                always-glass: root.active-nav != "favourites";
+                filled: root.active-nav == "favourites";
                 icon-color: root.active-nav == "favourites" ? Theme.accent : Theme.text-secondary;
             }
         }
@@ -242,6 +258,7 @@ export component Sidebar inherits Rectangle {
             IconPlaylist {
                 width: 18px;
                 height: 18px;
+                glass: root.active-nav != "playlists";
                 icon-color: root.active-nav == "playlists" ? Theme.accent : Theme.text-secondary;
             }
         }
@@ -277,6 +294,7 @@ export component Sidebar inherits Rectangle {
             IconSettings {
                 width: 18px;
                 height: 18px;
+                glass: root.active-nav != "settings";
                 icon-color: root.active-nav == "settings" ? Theme.accent : Theme.text-secondary;
             }
         }

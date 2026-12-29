@@ -284,6 +284,7 @@ export component NowPlayingView inherits Rectangle {
                     IconAccentStyle {
                         width: 18px;
                         height: 18px;
+                        glass: !root.is-centre-layout;
                         icon-color: root.is-centre-layout ? Theme.accent : Theme.np-text-primary;
                     }
                 }

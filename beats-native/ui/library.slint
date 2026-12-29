@@ -476,7 +476,7 @@ component UniformAlbumCard inherits Rectangle {
         Text {
             width: parent.width;
             height: parent.height;
-            text: root.album.artist;
+            text: root.album.artist != "" ? root.album.artist : "Unknown Artist";
             font-size: Theme.text-card-sub;
             color: Theme.text-secondary;
             overflow: elide;
@@ -553,7 +553,7 @@ component UniformSongCard inherits Rectangle {
         Text {
             width: parent.width;
             height: parent.height;
-            text: root.song.artist;
+            text: root.song.artist != "" ? root.song.artist : "Unknown Artist";
             font-size: Theme.text-card-sub;
             color: Theme.text-secondary;
             overflow: elide;
@@ -654,6 +654,7 @@ export component SongsView inherits Rectangle {
                                     IconList {
                                         width: 15px;
                                         height: 15px;
+                                        glass: root.grid-mode;
                                         active: !root.grid-mode;
                                         icon-color: !root.grid-mode ? Theme.accent : Theme.text-secondary;
                                     }
@@ -702,6 +703,7 @@ export component SongsView inherits Rectangle {
                                     IconGrid {
                                         width: 15px;
                                         height: 15px;
+                                        glass: !root.grid-mode;
                                         active: root.grid-mode;
                                         icon-color: root.grid-mode ? Theme.accent : Theme.text-secondary;
                                     }
@@ -773,7 +775,7 @@ export component SongsView inherits Rectangle {
 
             for row in root.grid-rows : song-grid-row := Rectangle {
                 property <length> card-w: max(120px, (self.width - root.card-gap * (root.col-count - 1) - 12px) / root.col-count);
-                property <length> card-h: self.card-w + 68px;
+                property <length> card-h: self.card-w + 72px;
 
                 width: parent.width;
                 height: self.card-h + 16px;

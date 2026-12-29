@@ -37,8 +37,9 @@ use playback::{format_time, PlaybackEngine, PlaybackStatus, RepeatMode, TrackInf
 use playlists::PlaylistStore;
 use scanner::{find_duplicate_groups, format_file_size, scan_lyrics_folder};
 use state::{
-    AccentMode, AppState, NowPlayingBackground, ThemeMode, MAX_ACCENT_INDEX, MAX_FONT_PERCENT,
-    MAX_FONT_STYLE_INDEX, MIN_FONT_PERCENT,
+    AccentMode, AppState, NowPlayingBackground, ThemeMode, ThemeStyle, MAX_ACCENT_INDEX,
+    MAX_FONT_PERCENT, MAX_FONT_STYLE_INDEX, MAX_SETTINGS_SPACING, MIN_FONT_PERCENT,
+    MIN_SETTINGS_SPACING,
 };
 use text::decode_html_entities;
 
@@ -174,14 +175,17 @@ fn main() -> Result<(), slint::PlatformError> {
     load_playlists_for_state(&window, &library, &runtime, &app_state);
     refresh_recent_and_favourites(&window, &library, &runtime, &app_state);
 
-    // Optional CLI argument (external file playback with 3s toast).
+    // Optional CLI argument (opened directly from Windows Explorer / default app association).
+    // Music & lyrics folders and lrc_index are already loaded above, so lyrics auto-sync immediately.
     if let Some(arg) = std::env::args().nth(1) {
-        let path = PathBuf::from(&arg);
+        let raw_path = PathBuf::from(&arg);
+        let path = fs::canonicalize(&raw_path).unwrap_or(raw_path);
         let fallback_title = path
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("Unknown Track")
             .to_owned();
+        window.set_active_nav("now-playing".into());
         engine.play_path(
             path,
             decode_html_entities(&fallback_title),
@@ -207,6 +211,42 @@ fn main() -> Result<(), slint::PlatformError> {
                 ThemeMode::Light
             };
             apply_active_palette(&w, &rt.borrow(), &s);
+            save_state_or_banner(&w, &s);
+        });
+    }
+
+    // Theme Style toggle (0 = Current, 1 = Album Art)
+    {
+        let weak = window.as_weak();
+        let state = Rc::clone(&app_state);
+        window.on_theme_style_changed(move |style_idx| {
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            let style = ThemeStyle::from_ui_index(style_idx);
+            let album_art = style == ThemeStyle::AlbumArt;
+            w.global::<Theme>().set_theme_style_album_art(album_art);
+            w.set_theme_style(style.to_ui_index());
+
+            let mut s = state.borrow_mut();
+            s.theme_style = style;
+            save_state_or_banner(&w, &s);
+        });
+    }
+
+    // Settings Spacing slider / presets (8..=64 px)
+    {
+        let weak = window.as_weak();
+        let state = Rc::clone(&app_state);
+        window.on_settings_spacing_changed(move |px| {
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            let clamped = px.clamp(MIN_SETTINGS_SPACING as i32, MAX_SETTINGS_SPACING as i32);
+            w.set_settings_spacing(clamped);
+
+            let mut s = state.borrow_mut();
+            s.settings_spacing = clamped as u16;
             save_state_or_banner(&w, &s);
         });
     }
@@ -1494,12 +1534,15 @@ fn apply_state_to_ui(window: &BeatsWindow, state: &AppState) {
     let fixed_index = state.accent_fixed_index.min(MAX_ACCENT_INDEX) as i32;
 
     let theme = window.global::<Theme>();
+    let theme_style_album_art = state.theme_style == ThemeStyle::AlbumArt;
     theme.set_dark_mode(dark_mode);
+    theme.set_theme_style_album_art(theme_style_album_art);
     theme.set_match_album_art(match_art);
     theme.set_has_dynamic_accent(false);
     theme.set_fixed_accent_index(fixed_index);
     window.invoke_sync_palette();
 
+    window.set_theme_style(state.theme_style.to_ui_index());
     window.set_match_album_art(match_art);
     window.set_selected_swatch(fixed_index);
     window.set_now_playing_bg(match state.now_playing_bg {
@@ -1512,6 +1555,11 @@ fn apply_state_to_ui(window: &BeatsWindow, state: &AppState) {
         state
             .lyrics_font_percent
             .clamp(MIN_FONT_PERCENT, MAX_FONT_PERCENT) as i32,
+    );
+    window.set_settings_spacing(
+        state
+            .settings_spacing
+            .clamp(MIN_SETTINGS_SPACING, MAX_SETTINGS_SPACING) as i32,
     );
     window.set_music_folder(state.music_folder.as_str().into());
     window.set_lyrics_folder(state.lyrics_folder.as_str().into());

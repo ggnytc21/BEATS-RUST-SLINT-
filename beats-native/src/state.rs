@@ -14,6 +14,9 @@ pub const MAX_FONT_STYLE_INDEX: u8 = 5;
 pub const MIN_FONT_PERCENT: u16 = 80;
 pub const MAX_FONT_PERCENT: u16 = 400;
 pub const DEFAULT_FONT_PERCENT: u16 = 145;
+pub const MIN_SETTINGS_SPACING: u16 = 8;
+pub const MAX_SETTINGS_SPACING: u16 = 64;
+pub const DEFAULT_SETTINGS_SPACING: u16 = 24;
 #[cfg(test)]
 pub const FONT_PRESET_SMALL: u16 = 100;
 #[cfg(test)]
@@ -36,6 +39,44 @@ pub enum ThemeMode {
     #[default]
     Dark,
     Light,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeStyle {
+    #[default]
+    Current,
+    AlbumArt,
+}
+
+impl ThemeStyle {
+    pub fn to_ui_index(self) -> i32 {
+        match self {
+            Self::Current => 0,
+            Self::AlbumArt => 1,
+        }
+    }
+
+    pub fn from_ui_index(idx: i32) -> Self {
+        if idx == 1 {
+            Self::AlbumArt
+        } else {
+            Self::Current
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ThemeStyle {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        Ok(match value.as_str() {
+            Some("album_art") => Self::AlbumArt,
+            _ => Self::Current,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -98,12 +139,14 @@ pub struct AppState {
     pub music_folder: String,
     pub lyrics_folder: String,
     pub theme: ThemeMode,
+    pub theme_style: ThemeStyle,
     pub accent_mode: AccentMode,
     pub accent_fixed_index: u8,
     pub now_playing_bg: NowPlayingBackground,
     pub lyrics_layout: LyricsLayout,
     pub lyrics_font_style: u8,
     pub lyrics_font_percent: u16,
+    pub settings_spacing: u16,
     pub recently_played: Vec<RecentEntry>,
     pub favourites: Vec<String>,
     pub playlists: Vec<Playlist>,
@@ -116,12 +159,14 @@ impl Default for AppState {
             music_folder: String::new(),
             lyrics_folder: String::new(),
             theme: ThemeMode::Dark,
+            theme_style: ThemeStyle::Current,
             accent_mode: AccentMode::MatchAlbumArt,
             accent_fixed_index: 0,
             now_playing_bg: NowPlayingBackground::BlurCover,
             lyrics_layout: LyricsLayout::Cover,
             lyrics_font_style: 0,
             lyrics_font_percent: DEFAULT_FONT_PERCENT,
+            settings_spacing: DEFAULT_SETTINGS_SPACING,
             recently_played: Vec::new(),
             favourites: Vec::new(),
             playlists: Vec::new(),
@@ -140,6 +185,9 @@ impl AppState {
         self.lyrics_font_percent = self
             .lyrics_font_percent
             .clamp(MIN_FONT_PERCENT, MAX_FONT_PERCENT);
+        self.settings_spacing = self
+            .settings_spacing
+            .clamp(MIN_SETTINGS_SPACING, MAX_SETTINGS_SPACING);
         self.recently_played.truncate(RECENT_LIMIT);
     }
 
@@ -236,8 +284,11 @@ impl AppState {
 
         {
             let mut tmp_file = File::create(&tmp_path)?;
-            tmp_file.write_all(&bytes)?;
-            tmp_file.sync_all()?;
+            if let Err(err) = tmp_file.write_all(&bytes).and_then(|()| tmp_file.sync_all()) {
+                drop(tmp_file);
+                let _ = fs::remove_file(&tmp_path);
+                return Err(err);
+            }
         }
 
         // Preserve the previous state.json before replacing it; skip if it is corrupt
@@ -246,7 +297,27 @@ impl AppState {
             let _ = fs::copy(path, &bak_path);
         }
 
-        fs::rename(&tmp_path, path)
+        if let Err(rename_err) = fs::rename(&tmp_path, path) {
+            if path.exists() {
+                if let Ok(meta) = fs::metadata(path) {
+                    let mut perms = meta.permissions();
+                    if perms.readonly() {
+                        perms.set_readonly(false);
+                        let _ = fs::set_permissions(path, perms);
+                    }
+                }
+                if fs::remove_file(path).is_ok() {
+                    if let Err(retry_err) = fs::rename(&tmp_path, path) {
+                        let _ = fs::remove_file(&tmp_path);
+                        return Err(retry_err);
+                    }
+                    return Ok(());
+                }
+            }
+            let _ = fs::remove_file(&tmp_path);
+            return Err(rename_err);
+        }
+        Ok(())
     }
 
     /// Convenience helper using `AppState::default_path()`.
@@ -323,12 +394,14 @@ mod tests {
             music_folder: r"D:\Music".to_owned(),
             lyrics_folder: r"D:\Music\00LYRICS".to_owned(),
             theme: ThemeMode::Light,
+            theme_style: ThemeStyle::AlbumArt,
             accent_mode: AccentMode::Fixed,
             accent_fixed_index: 3,
             now_playing_bg: NowPlayingBackground::ColourGradient,
             lyrics_layout: LyricsLayout::Centre,
             lyrics_font_style: 4,
             lyrics_font_percent: 135,
+            settings_spacing: 32,
             recently_played: vec![RecentEntry {
                 path: r"D:\Music\song.mp3".to_owned(),
                 played_at: 1700000001,
@@ -355,12 +428,14 @@ mod tests {
         assert_eq!(loaded.music_folder, "");
         assert_eq!(loaded.lyrics_folder, "");
         assert_eq!(loaded.theme, ThemeMode::Light);
+        assert_eq!(loaded.theme_style, ThemeStyle::Current);
         assert_eq!(loaded.accent_mode, AccentMode::MatchAlbumArt);
         assert_eq!(loaded.accent_fixed_index, 0);
         assert_eq!(loaded.now_playing_bg, NowPlayingBackground::BlurCover);
         assert_eq!(loaded.lyrics_layout, LyricsLayout::Cover);
         assert_eq!(loaded.lyrics_font_style, 0);
         assert_eq!(loaded.lyrics_font_percent, DEFAULT_FONT_PERCENT);
+        assert_eq!(loaded.settings_spacing, DEFAULT_SETTINGS_SPACING);
     }
 
     #[test]
@@ -548,6 +623,49 @@ mod tests {
             state.save_to_path(&path).expect("save state");
             let loaded = AppState::load_from_path(&path);
             assert_eq!(loaded.lyrics_font_percent, saved);
+        }
+    }
+
+    #[test]
+    fn theme_style_round_trips_and_falls_back_to_current() {
+        let dir = TempDir::new("theme_style");
+        let path = dir.path.join("state.json");
+
+        for (style, expected_json) in [
+            (ThemeStyle::Current, r#""theme_style": "current""#),
+            (ThemeStyle::AlbumArt, r#""theme_style": "album_art""#),
+        ] {
+            let state = AppState {
+                theme_style: style,
+                ..AppState::default()
+            };
+            state.save_to_path(&path).expect("save state");
+            let raw = fs::read_to_string(&path).expect("read state.json");
+            assert!(raw.contains(expected_json), "got: {raw}");
+            assert_eq!(AppState::load_from_path(&path).theme_style, style);
+        }
+
+        fs::write(&path, br#"{"theme_style":"bogus"}"#).expect("write fallback");
+        assert_eq!(AppState::load_from_path(&path).theme_style, ThemeStyle::Current);
+    }
+
+    #[test]
+    fn settings_spacing_clamps_to_safe_bounds() {
+        let dir = TempDir::new("settings_spacing");
+        let path = dir.path.join("state.json");
+
+        for (raw, expected) in [
+            (0u16, MIN_SETTINGS_SPACING),
+            (4, MIN_SETTINGS_SPACING),
+            (8, 8),
+            (24, 24),
+            (48, 48),
+            (64, 64),
+            (120, MAX_SETTINGS_SPACING),
+        ] {
+            let json = format!(r#"{{"settings_spacing":{raw}}}"#);
+            fs::write(&path, json).expect("write spacing json");
+            assert_eq!(AppState::load_from_path(&path).settings_spacing, expected);
         }
     }
 }
