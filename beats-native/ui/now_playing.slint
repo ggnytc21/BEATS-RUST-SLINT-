@@ -1,4 +1,4 @@
-import { ListView, TextEdit } from "std-widgets.slint";
+import { ListView, ScrollView, TextEdit } from "std-widgets.slint";
 import { Theme } from "tokens.slint";
 import {
     IconChevronLeft, IconAccentStyle, IconSun, IconMoon,
@@ -20,6 +20,7 @@ export struct LyricPickerSong {
 component RoundIconBtn inherits Rectangle {
     in property <length> size: 36px;
     in property <bool> active: false;
+    in property <int> orb-tint: 0; // 0 = neutral glass, 1 = ice-blue glass, 2 = warm amber glass
     callback clicked();
 
     width: size;
@@ -27,9 +28,42 @@ component RoundIconBtn inherits Rectangle {
     border-radius: size / 2;
     background: root.active
         ? Theme.accent-soft
-        : (touch.has-hover ? Theme.np-ctrl-hover : Theme.np-ctrl-bg);
+        : (touch.has-hover
+            ? Theme.glass-orb-hover
+            : @linear-gradient(145deg, Theme.glass-orb-top 0%, Theme.glass-orb-bottom 100%));
     border-width: 1px;
-    border-color: root.active ? Theme.accent : Theme.np-ctrl-border;
+    border-color: root.active
+        ? Theme.accent
+        : (root.orb-tint == 1
+            ? Theme.glass-orb-ice-border
+            : (root.orb-tint == 2 ? Theme.glass-orb-amber-border : Theme.glass-orb-border));
+    drop-shadow-color: root.orb-tint == 1
+        ? Theme.glass-orb-ice-shadow
+        : (root.orb-tint == 2 ? Theme.glass-orb-amber-shadow : Theme.glass-orb-shadow);
+    drop-shadow-blur: root.orb-tint > 0 ? 12px : 8px;
+    drop-shadow-offset-y: 2px;
+
+    // Soft interior tint glow for sparkle/sun orbs
+    if root.orb-tint > 0 : Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        border-radius: self.width / 2;
+        background: root.orb-tint == 1
+            ? @radial-gradient(circle, Theme.glass-orb-ice-glow 0%, transparent 75%)
+            : @radial-gradient(circle, Theme.glass-orb-amber-glow 0%, transparent 75%);
+    }
+
+    // Curved top-left specular glass sheen
+    Rectangle {
+        x: parent.width * 0.2;
+        y: 3px;
+        width: parent.width * 0.6;
+        height: parent.height * 0.28;
+        border-radius: self.height / 2;
+        background: @linear-gradient(180deg, Theme.glass-sheen-strong 0%, transparent 100%);
+    }
 
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -78,6 +112,9 @@ export component NowPlayingView inherits Rectangle {
     property <bool> is-centre-layout: root.lyrics-layout == 1;
     property <float> row-scale: max(1.0, root.lyrics-font-percent / 145.0);
     property <length> last-auto-y: 0px;
+    property <bool> auto-scroll-guard: false;
+    // Real middle of the active row, reported by the row itself (wrapped rows differ in height)
+    property <length> active-row-center: 0px;
     property <length> row-height: (root.is-centre-layout
         ? Theme.np-lyric-centre-row-height
         : Theme.np-lyric-row-height) * root.row-scale;
@@ -86,16 +123,64 @@ export component NowPlayingView inherits Rectangle {
         : Theme.np-lyric-active-row-height) * root.row-scale;
     property <length> row-v-padding: Theme.np-lyric-row-v-padding * root.row-scale;
 
-    public function center-active-lyric() {
-        if (root.sync-following && root.active-lyric-index >= 0 && root.lyrics-lines.length > 0) {
+    function apply-scroll-center() {
+        if (root.sync-following && root.active-lyric-index >= 0 && root.lyrics-lines.length > 0 && lyrics-list.visible-height > 0px) {
+            root.auto-scroll-guard = true;
             root.last-auto-y = max(
                 min(0px, lyrics-list.visible-height - lyrics-list.content-height),
-                min(
-                    0px,
-                    -(root.active-lyric-index * root.row-height - lyrics-list.visible-height / 2 + root.active-row-height / 2)
-                )
+                min(0px, lyrics-list.visible-height / 2 - root.active-row-center)
             );
             lyrics-list.content-y = root.last-auto-y;
+            guard-timer.running = false;
+            guard-timer.running = true;
+        }
+    }
+
+    public function center-active-lyric() {
+        if (root.sync-following && root.active-lyric-index >= 0 && root.lyrics-lines.length > 0) {
+            root.auto-scroll-guard = true;
+            root.apply-scroll-center();
+            // Re-apply once layout/wrapping of adjacent rows has settled
+            settle-timer.running = false;
+            settle-timer.running = true;
+            guard-timer.running = false;
+            guard-timer.running = true;
+        }
+    }
+
+    changed active-lyric-index => {
+        if (root.sync-following && root.active-lyric-index >= 0) {
+            root.center-active-lyric();
+        }
+    }
+
+    changed lyrics-layout => {
+        if (root.sync-following && root.active-lyric-index >= 0) {
+            root.center-active-lyric();
+        }
+    }
+
+    changed lyrics-font-percent => {
+        if (root.sync-following && root.active-lyric-index >= 0) {
+            root.center-active-lyric();
+        }
+    }
+
+    settle-timer := Timer {
+        interval: 60ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.apply-scroll-center();
+        }
+    }
+
+    guard-timer := Timer {
+        interval: 220ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.auto-scroll-guard = false;
         }
     }
 
@@ -192,27 +277,29 @@ export component NowPlayingView inherits Rectangle {
                 alignment: end;
 
                 RoundIconBtn {
-                    size: 36px;
+                    size: 38px;
+                    orb-tint: 1;
                     active: root.is-centre-layout;
                     clicked => { root.toggle-lyrics-layout(); }
                     IconAccentStyle {
-                        width: 16px;
-                        height: 16px;
+                        width: 18px;
+                        height: 18px;
                         icon-color: root.is-centre-layout ? Theme.accent : Theme.np-text-primary;
                     }
                 }
 
                 RoundIconBtn {
-                    size: 36px;
+                    size: 38px;
+                    orb-tint: Theme.dark-mode ? 2 : 1;
                     clicked => { root.toggle-theme(); }
                     if Theme.dark-mode : IconSun {
-                        width: 16px;
-                        height: 16px;
+                        width: 18px;
+                        height: 18px;
                         icon-color: Theme.np-text-primary;
                     }
                     if !Theme.dark-mode : IconMoon {
-                        width: 16px;
-                        height: 16px;
+                        width: 18px;
+                        height: 18px;
                         icon-color: Theme.np-text-primary;
                     }
                 }
@@ -432,6 +519,7 @@ export component NowPlayingView inherits Rectangle {
                                 VerticalLayout {
                                     alignment: center;
                                     IconPencil {
+                                        glass: false;
                                         width: 15px;
                                         height: 15px;
                                         icon-color: Theme.accent-on;
@@ -495,58 +583,126 @@ export component NowPlayingView inherits Rectangle {
                     visible: root.lyrics-lines.length > 0;
                     clip: true;
 
-                    lyrics-list := ListView {
+                    lyrics-list := ScrollView {
                         width: parent.width;
                         height: parent.height;
+                        content-width: self.visible-width;
+                        content-height: lyrics-column.preferred-height;
+
+                        changed visible-height => {
+                            if root.sync-following && root.active-lyric-index >= 0 && self.visible-height > 0px {
+                                root.center-active-lyric();
+                            }
+                        }
 
                         scrolled => {
-                            if root.sync-following && abs(self.content-y - root.last-auto-y) > 4px {
+                            if !root.auto-scroll-guard && root.sync-following && abs(self.content-y - root.last-auto-y) > 8px {
                                 root.sync-following = false;
                                 root.user-scrolled();
                             }
                         }
 
-                        for line in root.lyrics-lines : Rectangle {
-                            width: parent.width;
-                            height: max(
-                                line.index == root.active-lyric-index
-                                    ? root.active-row-height
-                                    : root.row-height,
-                                row-inner.preferred-height
-                            );
-                            background: transparent;
+                        lyrics-column := VerticalLayout {
+                            x: 0px;
+                            y: 0px;
+                            width: lyrics-list.visible-width;
+                            height: self.preferred-height;
 
-                            line-touch := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.seek-to-time(line.time-secs); }
-                                double-clicked => { root.open-editor(); }
+                            // Top spacer so even the first lyric line sits dead-centre vertically
+                            Rectangle {
+                                width: parent.width;
+                                height: max(0px, lyrics-list.visible-height / 2 - root.active-row-height / 2);
+                                background: transparent;
                             }
 
-                            row-inner := VerticalLayout {
+                            for line in root.lyrics-lines : row-rect := Rectangle {
                                 width: parent.width;
-                                alignment: center;
-                                padding-top: root.row-v-padding;
-                                padding-bottom: root.row-v-padding;
-                                padding-left: root.is-centre-layout ? 6px : 4px;
-                                padding-right: root.is-centre-layout ? 6px : 8px;
+                                height: max(
+                                    line.index == root.active-lyric-index
+                                        ? root.active-row-height
+                                        : root.row-height,
+                                    row-inner.preferred-height
+                                );
+                                background: transparent;
 
-                                Text {
-                                    text: line.text == "" ? "♪" : line.text;
-                                    font-family: root.lyric-font-family;
-                                    font-size: line.index == root.active-lyric-index
-                                        ? root.active-font-size
-                                        : root.inactive-font-size;
-                                    font-weight: line.index == root.active-lyric-index ? 800 : 600;
-                                    color: line.index == root.active-lyric-index
-                                        ? Theme.np-text-primary
-                                        : (line.index == root.active-lyric-index + 1 || line.index == root.active-lyric-index - 1
-                                            ? Theme.np-lyric-near
-                                            : Theme.np-lyric-dim);
-                                    horizontal-alignment: root.is-centre-layout
-                                        ? TextHorizontalAlignment.center
-                                        : TextHorizontalAlignment.left;
-                                    wrap: word-wrap;
+                                // Distance-based fade-in / fade-out around the currently playing line
+                                property <int> dist: root.active-lyric-index < 0
+                                    ? 1
+                                    : (line.index >= root.active-lyric-index
+                                        ? line.index - root.active-lyric-index
+                                        : root.active-lyric-index - line.index);
+                                property <float> line-opacity: root.active-lyric-index < 0
+                                    ? 0.72
+                                    : (self.dist == 0
+                                        ? 1.0
+                                        : (self.dist == 1
+                                            ? 0.62
+                                            : (self.dist == 2
+                                                ? 0.36
+                                                : (self.dist == 3
+                                                    ? 0.16
+                                                    : (root.is-centre-layout ? 0.05 : 0.22)))));
+
+                                // Record true middle of active row and schedule settled re-centre
+                                property <length> center-y: line.index == root.active-lyric-index
+                                    ? self.y + self.height / 2
+                                    : -1px;
+                                changed center-y => {
+                                    if self.center-y >= 0px {
+                                        root.active-row-center = self.center-y;
+                                        if root.sync-following {
+                                            root.auto-scroll-guard = true;
+                                            settle-timer.running = false;
+                                            settle-timer.running = true;
+                                            guard-timer.running = false;
+                                            guard-timer.running = true;
+                                        }
+                                    }
                                 }
+
+                                line-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.seek-to-time(line.time-secs); }
+                                    double-clicked => { root.open-editor(); }
+                                }
+
+                                row-inner := VerticalLayout {
+                                    width: parent.width;
+                                    alignment: center;
+                                    padding-top: root.row-v-padding;
+                                    padding-bottom: root.row-v-padding;
+                                    padding-left: root.is-centre-layout ? 6px : 4px;
+                                    padding-right: root.is-centre-layout ? 6px : 8px;
+
+                                    Text {
+                                        text: line.text == "" ? "♪" : line.text;
+                                        font-family: root.lyric-font-family;
+                                        font-size: line.index == root.active-lyric-index
+                                            ? root.active-font-size
+                                            : root.inactive-font-size;
+                                        font-weight: line.index == root.active-lyric-index ? 800 : 600;
+                                        color: line.index == root.active-lyric-index
+                                            ? Theme.np-text-primary
+                                            : (row-rect.dist == 1
+                                                ? Theme.np-lyric-near
+                                                : Theme.np-lyric-dim);
+                                        opacity: row-rect.line-opacity;
+                                        horizontal-alignment: root.is-centre-layout
+                                            ? TextHorizontalAlignment.center
+                                            : TextHorizontalAlignment.left;
+                                        wrap: word-wrap;
+
+                                        animate opacity { duration: 420ms; easing: ease-in-out; }
+                                        animate color { duration: 420ms; easing: ease-in-out; }
+                                    }
+                                }
+                            }
+
+                            // Bottom spacer so even the last lyric line sits dead-centre vertically
+                            Rectangle {
+                                width: parent.width;
+                                height: max(0px, lyrics-list.visible-height / 2 - root.active-row-height / 2);
+                                background: transparent;
                             }
                         }
                     }
@@ -583,6 +739,7 @@ export component NowPlayingView inherits Rectangle {
                             VerticalLayout {
                                 alignment: center;
                                 IconPencil {
+                                    glass: root.sync-following;
                                     width: 13px;
                                     height: 13px;
                                     icon-color: root.sync-following ? Theme.np-text-primary : Theme.accent-on;

@@ -13,14 +13,27 @@ component NavItem inherits Rectangle {
     callback clicked();
 
     height: 38px;
-    border-radius: Theme.radius-md;
+    border-radius: 19px;
     background: active
-        ? Theme.accent-soft
-        : (touch.has-hover ? Theme.bg-surface : transparent);
+        ? @linear-gradient(180deg, Theme.glass-nav-active-top 0%, Theme.glass-nav-active-bottom 100%)
+        : (touch.has-hover ? Theme.glass-nav-hover : transparent);
+    border-width: active ? 1px : 0px;
+    border-color: Theme.glass-nav-active-border;
+    drop-shadow-color: active ? Theme.glass-nav-shadow : transparent;
+    drop-shadow-blur: active ? 8px : 0px;
+    drop-shadow-offset-y: active ? 2px : 0px;
 
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+    }
+
+    if root.active : Rectangle {
+        x: 12px;
+        y: 1px;
+        width: max(0px, parent.width - 24px);
+        height: 1px;
+        background: @linear-gradient(90deg, transparent 0%, Theme.glass-sheen-strong 50%, transparent 100%);
     }
 
     HorizontalLayout {
@@ -98,22 +111,24 @@ export component Sidebar inherits Rectangle {
             }
         }
 
-        // Search field
+        // Rounded glass pill search field
         Rectangle {
             height: 36px;
-            border-radius: Theme.radius-sm;
-            background: Theme.bg-surface;
+            border-radius: 18px;
+            background: Theme.glass-search-bg;
+            border-width: 1px;
+            border-color: Theme.glass-search-border;
 
             HorizontalLayout {
-                padding-left: 10px;
-                padding-right: 10px;
+                padding-left: 12px;
+                padding-right: 12px;
                 spacing: 8px;
 
                 VerticalLayout {
                     alignment: center;
                     IconSearch {
-                        width: 15px;
-                        height: 15px;
+                        width: 16px;
+                        height: 16px;
                         icon-color: Theme.text-muted;
                     }
                 }
@@ -148,14 +163,14 @@ export component Sidebar inherits Rectangle {
 
         Rectangle { height: 10px; }
 
-        // Primary navigation (exact screenshot order)
+        // Primary navigation with 3D liquid-glass icons
         NavItem {
             label: "Home";
             active: root.active-nav == "home";
             clicked => { root.navigate("home"); }
             IconHome {
-                width: 17px;
-                height: 17px;
+                width: 18px;
+                height: 18px;
                 icon-color: root.active-nav == "home" ? Theme.accent : Theme.text-secondary;
             }
         }
@@ -167,8 +182,9 @@ export component Sidebar inherits Rectangle {
             badge-text: "\{root.song-count}";
             clicked => { root.navigate("songs"); }
             IconMusic {
-                width: 17px;
-                height: 17px;
+                width: 18px;
+                height: 18px;
+                active: root.active-nav == "songs";
                 icon-color: root.active-nav == "songs" ? Theme.accent : Theme.text-secondary;
             }
         }
@@ -178,8 +194,8 @@ export component Sidebar inherits Rectangle {
             active: root.active-nav == "albums";
             clicked => { root.navigate("albums"); }
             IconDisc {
-                width: 17px;
-                height: 17px;
+                width: 18px;
+                height: 18px;
                 icon-color: root.active-nav == "albums" ? Theme.accent : Theme.text-secondary;
             }
         }
@@ -189,8 +205,8 @@ export component Sidebar inherits Rectangle {
             active: root.active-nav == "artists";
             clicked => { root.navigate("artists"); }
             IconUsers {
-                width: 17px;
-                height: 17px;
+                width: 18px;
+                height: 18px;
                 icon-color: root.active-nav == "artists" ? Theme.accent : Theme.text-secondary;
             }
         }
@@ -200,8 +216,8 @@ export component Sidebar inherits Rectangle {
             active: root.active-nav == "recent";
             clicked => { root.navigate("recent"); }
             IconClock {
-                width: 17px;
-                height: 17px;
+                width: 18px;
+                height: 18px;
                 icon-color: root.active-nav == "recent" ? Theme.accent : Theme.text-secondary;
             }
         }
@@ -211,8 +227,10 @@ export component Sidebar inherits Rectangle {
             active: root.active-nav == "favourites";
             clicked => { root.navigate("favourites"); }
             IconHeart {
-                width: 17px;
-                height: 17px;
+                width: 18px;
+                height: 18px;
+                always-glass: true;
+                filled: true;
                 icon-color: root.active-nav == "favourites" ? Theme.accent : Theme.text-secondary;
             }
         }
@@ -222,8 +240,8 @@ export component Sidebar inherits Rectangle {
             active: root.active-nav == "playlists";
             clicked => { root.navigate("playlists"); }
             IconPlaylist {
-                width: 17px;
-                height: 17px;
+                width: 18px;
+                height: 18px;
                 icon-color: root.active-nav == "playlists" ? Theme.accent : Theme.text-secondary;
             }
         }
@@ -241,13 +259,13 @@ export component Sidebar inherits Rectangle {
             label: Theme.dark-mode ? "Light Mode" : "Dark Mode";
             clicked => { root.toggle-theme(); }
             if Theme.dark-mode : IconSun {
-                width: 17px;
-                height: 17px;
+                width: 18px;
+                height: 18px;
                 icon-color: Theme.text-secondary;
             }
             if !Theme.dark-mode : IconMoon {
-                width: 17px;
-                height: 17px;
+                width: 18px;
+                height: 18px;
                 icon-color: Theme.text-secondary;
             }
         }
@@ -257,8 +275,8 @@ export component Sidebar inherits Rectangle {
             active: root.active-nav == "settings";
             clicked => { root.navigate("settings"); }
             IconSettings {
-                width: 17px;
-                height: 17px;
+                width: 18px;
+                height: 18px;
                 icon-color: root.active-nav == "settings" ? Theme.accent : Theme.text-secondary;
             }
         }

@@ -103,6 +103,74 @@ export global Theme {
     out property <color> swatch-amber:     #f59e0b;
     out property <color> swatch-pink:      #f43f5e;
 
+    // Liquid-glass UI tokens (dark & light modes)
+    out property <color> glass-sheen-strong:        dark-mode ? #ffffff55 : #ffffffe6;
+    out property <color> glass-sheen-soft:          dark-mode ? #ffffff18 : #ffffff88;
+    out property <color> glass-search-bg:           dark-mode ? #1d2329d9 : #dde2e8cc;
+    out property <color> glass-search-border:       dark-mode ? #ffffff1c : #ffffffd9;
+    out property <color> glass-nav-active-top:      dark-mode ? #2a3138e6 : #f7f9fcb8;
+    out property <color> glass-nav-active-bottom:   dark-mode ? #1d2228e6 : #e3e7ece0;
+    out property <color> glass-nav-active-border:   dark-mode ? #ffffff24 : #ffffffe6;
+    out property <color> glass-nav-hover:           dark-mode ? #ffffff12 : #ffffff99;
+    out property <color> glass-nav-shadow:          dark-mode ? #00000055 : #4b5d751f;
+
+    out property <color> glass-seg-track-top:       dark-mode ? #1e242be6 : #e5e9ef;
+    out property <color> glass-seg-track-bottom:    dark-mode ? #161b20e6 : #dce2ea;
+    out property <color> glass-seg-border:          dark-mode ? #ffffff1c : #cbd5e199;
+    out property <color> glass-seg-on-top:          dark-mode ? #2d353ee6 : #ffffff;
+    out property <color> glass-seg-on-bottom:       dark-mode ? #1e242be6 : #eef3f8;
+    out property <color> glass-seg-on-border:       dark-mode ? #ffffff2e : #ffffff;
+    out property <color> glass-seg-on-shadow:       dark-mode ? #00000066 : #4b5d752e;
+
+    out property <color> glass-orb-top:             dark-mode ? #46505a66 : #ffffffe6;
+    out property <color> glass-orb-bottom:          dark-mode ? #1c222899 : #e8edf3d9;
+    out property <color> glass-orb-hover:           dark-mode ? #5a687580 : #ffffff;
+    out property <color> glass-orb-border:          dark-mode ? #c8e1f566 : #d5dfe8;
+    out property <color> glass-orb-shadow:          dark-mode ? #00000066 : #41556e28;
+    out property <color> glass-orb-ice-glow:        dark-mode ? #6ec8ff2e : #8fd4ff22;
+    out property <color> glass-orb-ice-border:      dark-mode ? #a8e0ff88 : #b8dcf5;
+    out property <color> glass-orb-ice-shadow:      dark-mode ? #46beff55 : #38a2e833;
+    out property <color> glass-orb-amber-glow:      dark-mode ? #ffb84d2e : #ffcf7022;
+    out property <color> glass-orb-amber-border:    dark-mode ? #ffdfa099 : #f0d7a8;
+    out property <color> glass-orb-amber-shadow:    dark-mode ? #ffad3b66 : #d98d1a33;
+
+    out property <color> glass-bar-top-border:      dark-mode ? #ffffff18 : #d6dee8;
+    out property <color> glass-bar-sheen:           dark-mode ? #ffffff0b : #ffffffb3;
+    out property <color> glass-thumb-frame-bg:      dark-mode ? #2b3540cc : #eef4f9;
+    out property <color> glass-thumb-frame-border:  dark-mode ? #d8ecff66 : #ffffff;
+    out property <color> glass-thumb-frame-shadow:  dark-mode ? #00000080 : #4b617a38;
+
+    out property <color> glass-play-core:           dark-mode ? #d8f6ff : #ffffff;
+    out property <color> glass-play-mid:            dark-mode ? #5cc8ff : #e6f1fa;
+    out property <color> glass-play-edge:           dark-mode ? #124878 : #9cb8d1;
+    out property <color> glass-play-border:         dark-mode ? #d4f4ff : #ffffff;
+    out property <color> glass-play-glow:           dark-mode ? #38baffb8 : #5c8cb840;
+    out property <color> glass-play-spec:           dark-mode ? #ffffffcc : #ffffff;
+    out property <color> glass-play-rim-outer:      dark-mode ? #8ae0ff88 : #b8cde0;
+
+    out property <color> glass-track-bg:            dark-mode ? #2a3138 : #d8dfe6;
+    out property <color> glass-track-border:        dark-mode ? #ffffff14 : #c3ced9;
+
+    out property <color> glass-seek-start:          dark-mode ? #ff884d : #ff9d57;
+    out property <color> glass-seek-mid:            dark-mode ? #ff6338 : #ff6e3b;
+    out property <color> glass-seek-end:            dark-mode ? #ffa670 : #ffae66;
+    out property <color> glass-seek-glow:           dark-mode ? #ff6e3b88 : #ff6e3b55;
+    out property <color> glass-seek-thumb-core:     dark-mode ? #ffe4d4 : #ffe9d6;
+    out property <color> glass-seek-thumb-edge:     dark-mode ? #f05a28 : #eb6634;
+    out property <color> glass-seek-thumb-border:   dark-mode ? #ffd8be : #ffffff;
+
+    out property <color> glass-vol-start:           dark-mode ? #ff574d : #ff6b57;
+    out property <color> glass-vol-end:             dark-mode ? #e63935 : #ee4a3e;
+    out property <color> glass-vol-glow:            dark-mode ? #ff4c4488 : #f0483e55;
+    out property <color> glass-vol-thumb-core:      dark-mode ? #ffdcd9 : #ffffff;
+    out property <color> glass-vol-thumb-edge:      dark-mode ? #e04646 : #b7cadb;
+    out property <color> glass-vol-thumb-border:    dark-mode ? #ffd8d8 : #ffffff;
+
+    out property <color> glass-lyrics-active-top:   dark-mode ? #5a2a24cc : #ffd9cce6;
+    out property <color> glass-lyrics-active-bot:   dark-mode ? #381814d9 : #ffcab8cc;
+    out property <color> glass-lyrics-active-bdr:   dark-mode ? #ff8c7066 : #ff9a7e88;
+    out property <color> glass-lyrics-active-glow:  dark-mode ? #ff6a4d55 : #ff745240;
+
     // Layout metrics
     out property <length> sidebar-width:   216px;
     out property <length> player-height:   76px;

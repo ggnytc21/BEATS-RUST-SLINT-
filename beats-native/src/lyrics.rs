@@ -288,13 +288,41 @@ pub fn save_lrc_with_backup(target: &Path, content: &str) -> io::Result<Option<P
         .unwrap_or_else(|| "song.lrc".to_owned());
     let tmp = parent.join(format!("{file_name}.tmp"));
 
-    {
+    let write_res = (|| -> io::Result<()> {
         let mut f = File::create(&tmp)?;
         f.write_all(content.as_bytes())?;
-        f.sync_all()?;
+        f.sync_all()
+    })();
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
     }
 
-    fs::rename(&tmp, target)?;
+    if let Err(first_err) = fs::rename(&tmp, target) {
+        // On Windows, replacing an existing or read-only file can fail even after backup succeeded.
+        if target.exists() && created_backup.is_some() {
+            if let Ok(meta) = fs::metadata(target) {
+                let mut perms = meta.permissions();
+                if perms.readonly() {
+                    perms.set_readonly(false);
+                    let _ = fs::set_permissions(target, perms);
+                }
+            }
+            if fs::rename(&tmp, target).is_ok() {
+                return Ok(created_backup);
+            }
+            if fs::remove_file(target).is_ok() && fs::rename(&tmp, target).is_ok() {
+                return Ok(created_backup);
+            }
+            if let Some(ref bak) = created_backup {
+                if !target.exists() {
+                    let _ = fs::copy(bak, target);
+                }
+            }
+        }
+        let _ = fs::remove_file(&tmp);
+        return Err(first_err);
+    }
     Ok(created_backup)
 }
 
@@ -501,5 +529,19 @@ mod tests {
         assert!(src.exists(), "source file must never be moved or deleted");
         assert_eq!(fs::read_to_string(&src).unwrap(), body);
         assert_eq!(fs::read_to_string(&dst).unwrap(), body);
+    }
+
+    #[test]
+    fn overwrite_leaves_no_tmp_and_updates_content() {
+        let dir = TempDir::new("overwrite_clean");
+        let target = dir.path.join("Track.lrc");
+        fs::write(&target, "[00:01.00]old line\n").unwrap();
+
+        let bak = save_lrc_with_backup(&target, "[00:01.00]new line\n")
+            .unwrap()
+            .expect("overwrite must create backup");
+        assert_eq!(fs::read_to_string(&bak).unwrap(), "[00:01.00]old line\n");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "[00:01.00]new line\n");
+        assert!(!dir.path.join("Track.lrc.tmp").exists());
     }
 }

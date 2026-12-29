@@ -1,4 +1,4 @@
-import { AboutSlint, Palette } from "std-widgets.slint";
+import { AboutSlint, Palette, ScrollView } from "std-widgets.slint";
 import { Theme } from "tokens.slint";
 import { SidebarLogo } from "logo.slint";
 import {
@@ -343,7 +343,38 @@ component ColorSwatch inherits Rectangle {
     }
 }
 
-export component SettingsView inherits Flickable {
+component SettingsNavItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 36px;
+    border-radius: 8px;
+    background: root.active
+        ? Theme.accent-soft
+        : (nav-touch.has-hover ? Theme.bg-surface-hover : transparent);
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+
+        Text {
+            text: root.label;
+            color: root.active ? Theme.accent : Theme.text-muted;
+            font-size: 13px;
+            font-weight: root.active ? 700 : 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    nav-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component SettingsView inherits Rectangle {
     callback view-animation();
     callback toggle-theme();
     callback change-music-folder();
@@ -416,13 +447,47 @@ export component SettingsView inherits Flickable {
         : 0px;
     property <length> preview-font-size: 19px * (root.lyrics-font-percent / 100.0);
 
-    content-width: self.width;
+    // Right-side SECTIONS sidebar state
+    in-out property <int> active-nav: 0;
 
-    VerticalLayout {
-        padding-top: 28px;
-        padding-bottom: 36px;
-        padding-left: 28px;
-        padding-right: 28px;
+    function jump-to(section-y: length) {
+        scroll.content-y = max(
+            min(0px, scroll.visible-height - scroll.content-height),
+            min(0px, -(section-y - 20px))
+        );
+    }
+
+    background: Theme.bg-window;
+
+    HorizontalLayout {
+        spacing: 0px;
+
+        scroll := ScrollView {
+            horizontal-stretch: 1;
+            content-width: self.visible-width;
+            content-height: settings-content.preferred-height;
+
+            scrolled => {
+                root.active-nav = (-self.content-y + 56px >= sec-about.y) ? 8
+                    : (-self.content-y + 56px >= sec-default.y) ? 7
+                    : (-self.content-y + 56px >= sec-clear.y) ? 6
+                    : (-self.content-y + 56px >= sec-shortcuts.y) ? 5
+                    : (-self.content-y + 56px >= sec-appearance.y) ? 4
+                    : (-self.content-y + 56px >= sec-dupes.y) ? 3
+                    : (-self.content-y + 56px >= sec-songs.y) ? 2
+                    : (-self.content-y + 56px >= sec-font.y) ? 1
+                    : 0;
+            }
+
+            settings-content := VerticalLayout {
+                x: 0px;
+                y: 0px;
+                width: scroll.visible-width;
+                height: self.preferred-height;
+                padding-top: 28px;
+                padding-bottom: 36px;
+                padding-left: 28px;
+                padding-right: 28px;
         spacing: 24px;
 
         // 1. Page title & subtitle
@@ -445,7 +510,7 @@ export component SettingsView inherits Flickable {
         }
 
         // 2. Offline Library Folders
-        VerticalLayout {
+        sec-folders := VerticalLayout {
             spacing: 12px;
 
             Text {
@@ -721,7 +786,7 @@ export component SettingsView inherits Flickable {
         }
 
         // 3. Lyrics Font & Size
-        VerticalLayout {
+        sec-font := VerticalLayout {
             spacing: 12px;
 
             HorizontalLayout {
@@ -1136,7 +1201,7 @@ export component SettingsView inherits Flickable {
         }
 
         // 5. Songs with Lyrics (empty until real data is bound)
-        VerticalLayout {
+        sec-songs := VerticalLayout {
             spacing: 12px;
 
             Text {
@@ -1196,7 +1261,7 @@ export component SettingsView inherits Flickable {
         }
 
         // 6. Duplicate Songs
-        VerticalLayout {
+        sec-dupes := VerticalLayout {
             spacing: 12px;
 
             HorizontalLayout {
@@ -1281,6 +1346,7 @@ export component SettingsView inherits Flickable {
                                 label: "Find Duplicates";
                                 clicked => { root.find-duplicates(); }
                                 IconSearch {
+                                    glass: false;
                                     width: 14px;
                                     height: 14px;
                                     icon-color: Theme.accent-on;
@@ -1408,7 +1474,7 @@ export component SettingsView inherits Flickable {
         }
 
         // 7. Appearance (matches attached dark screenshot verbatim)
-        VerticalLayout {
+        sec-appearance := VerticalLayout {
             spacing: 12px;
 
             Text {
@@ -1857,7 +1923,7 @@ export component SettingsView inherits Flickable {
         }
 
         // 8. Keyboard Shortcuts (2 columns, 8 rows total)
-        VerticalLayout {
+        sec-shortcuts := VerticalLayout {
             spacing: 12px;
 
             Text {
@@ -1897,7 +1963,7 @@ export component SettingsView inherits Flickable {
         }
 
         // 9. Clear Saved Library
-        SettingsCard {
+        sec-clear := SettingsCard {
             HorizontalLayout {
                 padding: 20px;
                 spacing: 16px;
@@ -1937,7 +2003,7 @@ export component SettingsView inherits Flickable {
         }
 
         // 10. Default Music Player
-        VerticalLayout {
+        sec-default := VerticalLayout {
             spacing: 12px;
 
             Text {
@@ -1983,7 +2049,7 @@ export component SettingsView inherits Flickable {
         }
 
         // 11. About (includes AboutSlint inside the About card)
-        VerticalLayout {
+        sec-about := VerticalLayout {
             spacing: 12px;
 
             HorizontalLayout {
@@ -2077,6 +2143,81 @@ export component SettingsView inherits Flickable {
                             }
                         }
                     }
+                }
+            }
+        }
+            }
+        }
+
+        // Divider between scrollable content and right-side SECTIONS rail
+        Rectangle {
+            width: 1px;
+            background: Theme.border-subtle;
+        }
+
+        // Right-side SECTIONS navigation sidebar
+        Rectangle {
+            width: 230px;
+            background: Theme.bg-card;
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 4px;
+                alignment: start;
+
+                Text {
+                    text: "SECTIONS";
+                    color: Theme.text-muted;
+                    font-size: 11px;
+                    font-weight: 700;
+                    letter-spacing: 0.8px;
+                }
+                Rectangle { height: 6px; }
+
+                SettingsNavItem {
+                    label: "Offline Library Folders";
+                    active: root.active-nav == 0;
+                    clicked => { root.active-nav = 0; root.jump-to(sec-folders.y); }
+                }
+                SettingsNavItem {
+                    label: "Lyrics Font & Size";
+                    active: root.active-nav == 1;
+                    clicked => { root.active-nav = 1; root.jump-to(sec-font.y); }
+                }
+                SettingsNavItem {
+                    label: "Songs with Lyrics";
+                    active: root.active-nav == 2;
+                    clicked => { root.active-nav = 2; root.jump-to(sec-songs.y); }
+                }
+                SettingsNavItem {
+                    label: "Duplicate Songs";
+                    active: root.active-nav == 3;
+                    clicked => { root.active-nav = 3; root.jump-to(sec-dupes.y); }
+                }
+                SettingsNavItem {
+                    label: "Appearance";
+                    active: root.active-nav == 4;
+                    clicked => { root.active-nav = 4; root.jump-to(sec-appearance.y); }
+                }
+                SettingsNavItem {
+                    label: "Keyboard Shortcuts";
+                    active: root.active-nav == 5;
+                    clicked => { root.active-nav = 5; root.jump-to(sec-shortcuts.y); }
+                }
+                SettingsNavItem {
+                    label: "Clear Saved Library";
+                    active: root.active-nav == 6;
+                    clicked => { root.active-nav = 6; root.jump-to(sec-clear.y); }
+                }
+                SettingsNavItem {
+                    label: "Default Music Player";
+                    active: root.active-nav == 7;
+                    clicked => { root.active-nav = 7; root.jump-to(sec-default.y); }
+                }
+                SettingsNavItem {
+                    label: "About";
+                    active: root.active-nav == 8;
+                    clicked => { root.active-nav = 8; root.jump-to(sec-about.y); }
                 }
             }
         }

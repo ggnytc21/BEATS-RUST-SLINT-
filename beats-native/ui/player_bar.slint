@@ -7,15 +7,31 @@ import {
 
 component IconButton inherits Rectangle {
     in property <bool> active: false;
+    in property <bool> glass-active-tile: false;
     in property <length> size: 32px;
     callback clicked();
 
     width: size;
     height: size;
-    border-radius: Theme.radius-sm;
-    background: active
-        ? Theme.accent-soft
-        : (touch.has-hover ? Theme.bg-surface-hover : transparent);
+    border-radius: root.glass-active-tile ? 10px : Theme.radius-sm;
+    background: (root.active && root.glass-active-tile)
+        ? @linear-gradient(180deg, Theme.glass-lyrics-active-top 0%, Theme.glass-lyrics-active-bot 100%)
+        : (root.active
+            ? Theme.accent-soft
+            : (touch.has-hover ? Theme.glass-nav-hover : transparent));
+    border-width: (root.active && root.glass-active-tile) ? 1px : 0px;
+    border-color: Theme.glass-lyrics-active-bdr;
+    drop-shadow-color: (root.active && root.glass-active-tile) ? Theme.glass-lyrics-active-glow : transparent;
+    drop-shadow-blur: (root.active && root.glass-active-tile) ? 10px : 0px;
+    drop-shadow-offset-y: (root.active && root.glass-active-tile) ? 2px : 0px;
+
+    if root.active && root.glass-active-tile : Rectangle {
+        x: 5px;
+        y: 1px;
+        width: max(0px, parent.width - 10px);
+        height: 1px;
+        background: @linear-gradient(90deg, transparent 0%, Theme.glass-sheen-strong 50%, transparent 100%);
+    }
 
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -31,11 +47,17 @@ component IconButton inherits Rectangle {
     }
 }
 
-component SeekBar inherits Rectangle {
+component GlassSlider inherits Rectangle {
     in property <float> value: 0.0;
-    in property <length> track-height: 4px;
-    in property <length> thumb-size: 12px;
-    in property <color> thumb-color: Theme.accent;
+    in property <length> track-height: 5px;
+    in property <length> thumb-size: 14px;
+    in property <color> fill-start: Theme.glass-seek-start;
+    in property <color> fill-mid: Theme.glass-seek-mid;
+    in property <color> fill-end: Theme.glass-seek-end;
+    in property <color> fill-glow: Theme.glass-seek-glow;
+    in property <color> thumb-core: Theme.glass-seek-thumb-core;
+    in property <color> thumb-edge: Theme.glass-seek-thumb-edge;
+    in property <color> thumb-border: Theme.glass-seek-thumb-border;
     callback changed(float);
 
     height: 18px;
@@ -43,31 +65,60 @@ component SeekBar inherits Rectangle {
 
     property <float> clamped: max(0.0, min(1.0, root.value));
 
+    // Recessed glass track
     Rectangle {
         x: 0px;
         y: (parent.height - root.track-height) / 2;
         width: parent.width;
         height: root.track-height;
         border-radius: root.track-height / 2;
-        background: Theme.slider-track;
+        background: Theme.glass-track-bg;
+        border-width: 1px;
+        border-color: Theme.glass-track-border;
     }
 
-    Rectangle {
+    // Glowing liquid-glass fill bar
+    if root.clamped > 0.005 : Rectangle {
         x: 0px;
         y: (parent.height - root.track-height) / 2;
-        width: parent.width * root.clamped;
+        width: max(root.track-height, parent.width * root.clamped);
         height: root.track-height;
         border-radius: root.track-height / 2;
-        background: Theme.accent;
+        background: @linear-gradient(90deg, root.fill-start 0%, root.fill-mid 55%, root.fill-end 100%);
+        drop-shadow-color: root.fill-glow;
+        drop-shadow-blur: 8px;
+
+        Rectangle {
+            x: 2px;
+            y: 1px;
+            width: max(0px, parent.width - 4px);
+            height: 1px;
+            background: @linear-gradient(90deg, Theme.glass-sheen-strong 0%, Theme.glass-sheen-soft 100%);
+        }
     }
 
+    // 3D crystal / tinted glass sphere thumb
     Rectangle {
         x: (parent.width - root.thumb-size) * root.clamped;
         y: (parent.height - root.thumb-size) / 2;
         width: root.thumb-size;
         height: root.thumb-size;
         border-radius: root.thumb-size / 2;
-        background: root.thumb-color;
+        background: @radial-gradient(circle, root.thumb-core 0%, root.thumb-edge 92%);
+        border-width: 1.2px;
+        border-color: root.thumb-border;
+        drop-shadow-color: root.fill-glow;
+        drop-shadow-blur: 7px;
+        drop-shadow-offset-y: 1px;
+
+        Rectangle {
+            x: root.thumb-size * 0.22;
+            y: root.thumb-size * 0.16;
+            width: root.thumb-size * 0.34;
+            height: root.thumb-size * 0.26;
+            border-radius: self.height / 2;
+            background: Theme.glass-sheen-strong;
+        }
     }
 
     touch := TouchArea {
@@ -113,12 +164,21 @@ export component PlayerBar inherits Rectangle {
     height: Theme.player-height;
     background: Theme.bg-player;
 
+    // Subtle glass top edge and sheen
     Rectangle {
         x: 0px;
         y: 0px;
         width: parent.width;
         height: 1px;
-        background: Theme.border-subtle;
+        background: Theme.glass-bar-top-border;
+    }
+
+    Rectangle {
+        x: 0px;
+        y: 1px;
+        width: parent.width;
+        height: 1px;
+        background: Theme.glass-bar-sheen;
     }
 
     HorizontalLayout {
@@ -126,9 +186,9 @@ export component PlayerBar inherits Rectangle {
         padding-right: 16px;
         spacing: 16px;
 
-        // Left: thumbnail, title, artist, heart
+        // Left: glass-framed thumbnail, title, artist, rosy glass heart
         HorizontalLayout {
-            width: 280px;
+            width: 288px;
             spacing: 12px;
             alignment: start;
 
@@ -147,23 +207,47 @@ export component PlayerBar inherits Rectangle {
 
                     VerticalLayout {
                         alignment: center;
+                        // Glossy glass bezel framing the album thumbnail
                         Rectangle {
-                            width: 48px;
-                            height: 48px;
-                            border-radius: Theme.radius-sm;
-                            clip: true;
+                            width: 50px;
+                            height: 50px;
+                            border-radius: 12px;
+                            background: Theme.glass-thumb-frame-bg;
+                            border-width: 1.5px;
+                            border-color: Theme.glass-thumb-frame-border;
+                            drop-shadow-color: Theme.glass-thumb-frame-shadow;
+                            drop-shadow-blur: 10px;
+                            drop-shadow-offset-y: 2px;
 
-                            if root.has-cover : Image {
-                                width: parent.width;
-                                height: parent.height;
-                                source: root.track-cover;
-                                image-fit: ImageFit.cover;
+                            Rectangle {
+                                x: 2px;
+                                y: 2px;
+                                width: 46px;
+                                height: 46px;
+                                border-radius: 10px;
+                                clip: true;
+
+                                if root.has-cover : Image {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    source: root.track-cover;
+                                    image-fit: ImageFit.cover;
+                                }
+
+                                if !root.has-cover : CoverFallback {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    dark: Theme.dark-mode;
+                                }
                             }
 
-                            if !root.has-cover : CoverFallback {
-                                width: parent.width;
-                                height: parent.height;
-                                dark: Theme.dark-mode;
+                            // Subtle specular corner glint on bezel
+                            Rectangle {
+                                x: 4px;
+                                y: 1px;
+                                width: 22px;
+                                height: 1px;
+                                background: @linear-gradient(90deg, transparent 0%, Theme.glass-sheen-strong 50%, transparent 100%);
                             }
                         }
                     }
@@ -194,11 +278,12 @@ export component PlayerBar inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 IconButton {
-                    size: 30px;
+                    size: 32px;
                     clicked => { root.toggle-favourite(); }
                     IconHeart {
-                        width: 15px;
-                        height: 15px;
+                        width: 18px;
+                        height: 18px;
+                        always-glass: true;
                         filled: root.is-favourite;
                         icon-color: root.is-favourite ? Theme.accent : Theme.text-secondary;
                     }
@@ -206,7 +291,7 @@ export component PlayerBar inherits Rectangle {
             }
         }
 
-        // Centre: transport controls + seek bar
+        // Centre: liquid-glass transport controls + glowing seek bar
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
@@ -216,32 +301,77 @@ export component PlayerBar inherits Rectangle {
                 alignment: center;
                 spacing: 12px;
 
-                IconButton {
-                    size: 32px;
-                    active: root.shuffle-on;
-                    clicked => { root.toggle-shuffle(); }
-                    IconShuffle {
-                        width: 15px;
-                        height: 15px;
-                        icon-color: root.shuffle-on ? Theme.accent : Theme.text-secondary;
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        size: 32px;
+                        active: root.shuffle-on;
+                        clicked => { root.toggle-shuffle(); }
+                        IconShuffle {
+                            width: 17px;
+                            height: 17px;
+                            active: root.shuffle-on;
+                            icon-color: root.shuffle-on ? Theme.accent : Theme.text-secondary;
+                        }
                     }
                 }
 
-                IconButton {
-                    size: 32px;
-                    clicked => { root.prev-track(); }
-                    IconPrev {
-                        width: 16px;
-                        height: 16px;
-                        icon-color: Theme.text-primary;
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        size: 32px;
+                        clicked => { root.prev-track(); }
+                        IconPrev {
+                            width: 17px;
+                            height: 17px;
+                            icon-color: Theme.text-primary;
+                        }
                     }
                 }
 
+                // Hero 3D liquid-glass Play / Pause orb
                 Rectangle {
-                    width: 38px;
-                    height: 38px;
-                    border-radius: 19px;
-                    background: Theme.play-btn-bg;
+                    width: 44px;
+                    height: 44px;
+                    border-radius: 22px;
+                    background: @radial-gradient(circle, Theme.glass-play-core 0%, Theme.glass-play-mid 54%, Theme.glass-play-edge 100%);
+                    border-width: 1.5px;
+                    border-color: Theme.glass-play-border;
+                    drop-shadow-color: Theme.glass-play-glow;
+                    drop-shadow-blur: 14px;
+                    drop-shadow-offset-y: 2px;
+
+                    // Outer glass refractive rim ring
+                    Rectangle {
+                        x: 2px;
+                        y: 2px;
+                        width: 40px;
+                        height: 40px;
+                        border-radius: 20px;
+                        background: transparent;
+                        border-width: 1px;
+                        border-color: Theme.glass-play-rim-outer;
+                    }
+
+                    // Top specular liquid-glass highlight arc
+                    Rectangle {
+                        x: 9px;
+                        y: 4px;
+                        width: 24px;
+                        height: 11px;
+                        border-radius: 5.5px;
+                        background: @linear-gradient(180deg, Theme.glass-play-spec 0%, transparent 100%);
+                    }
+
+                    // Tiny lower caustic glint
+                    Rectangle {
+                        x: 15px;
+                        y: 35px;
+                        width: 14px;
+                        height: 4px;
+                        border-radius: 2px;
+                        background: @linear-gradient(0deg, Theme.glass-sheen-strong 0%, transparent 100%);
+                    }
 
                     TouchArea {
                         mouse-cursor: pointer;
@@ -253,50 +383,59 @@ export component PlayerBar inherits Rectangle {
                         VerticalLayout {
                             alignment: center;
                             if !root.is-playing : IconPlay {
-                                width: 15px;
-                                height: 15px;
+                                glass: true;
+                                width: 17px;
+                                height: 17px;
                                 icon-color: Theme.play-btn-fg;
                             }
                             if root.is-playing : IconPause {
-                                width: 14px;
-                                height: 14px;
+                                glass: true;
+                                width: 17px;
+                                height: 17px;
                                 icon-color: Theme.play-btn-fg;
                             }
                         }
                     }
                 }
 
-                IconButton {
-                    size: 32px;
-                    clicked => { root.next-track(); }
-                    IconNext {
-                        width: 16px;
-                        height: 16px;
-                        icon-color: Theme.text-primary;
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        size: 32px;
+                        clicked => { root.next-track(); }
+                        IconNext {
+                            width: 17px;
+                            height: 17px;
+                            icon-color: Theme.text-primary;
+                        }
                     }
                 }
 
-                IconButton {
-                    size: 32px;
-                    active: root.repeat-mode > 0;
-                    clicked => { root.cycle-repeat(); }
-                    Rectangle {
-                        width: 16px;
-                        height: 16px;
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        size: 32px;
+                        active: root.repeat-mode > 0;
+                        clicked => { root.cycle-repeat(); }
+                        Rectangle {
+                            width: 18px;
+                            height: 18px;
 
-                        IconRepeat {
-                            width: 15px;
-                            height: 15px;
-                            icon-color: root.repeat-mode > 0 ? Theme.accent : Theme.text-secondary;
-                        }
+                            IconRepeat {
+                                width: 17px;
+                                height: 17px;
+                                active: root.repeat-mode > 0;
+                                icon-color: root.repeat-mode > 0 ? Theme.accent : Theme.text-secondary;
+                            }
 
-                        if root.repeat-mode == 2 : Text {
-                            x: 11px;
-                            y: -3px;
-                            text: "1";
-                            font-size: 8px;
-                            font-weight: 800;
-                            color: Theme.accent;
+                            if root.repeat-mode == 2 : Text {
+                                x: 12px;
+                                y: -3px;
+                                text: "1";
+                                font-size: 8px;
+                                font-weight: 800;
+                                color: Theme.accent;
+                            }
                         }
                     }
                 }
@@ -315,10 +454,16 @@ export component PlayerBar inherits Rectangle {
                     vertical-alignment: center;
                 }
 
-                SeekBar {
+                GlassSlider {
                     width: 420px;
                     value: root.progress;
-                    thumb-color: Theme.accent;
+                    fill-start: Theme.glass-seek-start;
+                    fill-mid: Theme.glass-seek-mid;
+                    fill-end: Theme.glass-seek-end;
+                    fill-glow: Theme.glass-seek-glow;
+                    thumb-core: Theme.glass-seek-thumb-core;
+                    thumb-edge: Theme.glass-seek-thumb-edge;
+                    thumb-border: Theme.glass-seek-thumb-border;
                     changed(val) => { root.seek-changed(val); }
                 }
 
@@ -333,20 +478,20 @@ export component PlayerBar inherits Rectangle {
             }
         }
 
-        // Right: edit pencil, lyrics toggle, volume icon, volume slider
+        // Right: glass edit pencil, coral-glass lyrics tile, glass volume icon, glowing red volume slider
         HorizontalLayout {
-            width: 240px;
+            width: 248px;
             alignment: end;
             spacing: 8px;
 
             VerticalLayout {
                 alignment: center;
                 IconButton {
-                    size: 30px;
+                    size: 32px;
                     clicked => { root.edit-lyrics(); }
                     IconPencil {
-                        width: 15px;
-                        height: 15px;
+                        width: 17px;
+                        height: 17px;
                         icon-color: Theme.text-secondary;
                     }
                 }
@@ -355,12 +500,14 @@ export component PlayerBar inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 IconButton {
-                    size: 30px;
+                    size: 34px;
                     active: root.lyrics-open;
+                    glass-active-tile: true;
                     clicked => { root.toggle-lyrics(); }
                     IconLyrics {
-                        width: 15px;
-                        height: 15px;
+                        width: 18px;
+                        height: 18px;
+                        active: root.lyrics-open;
                         icon-color: root.lyrics-open ? Theme.accent : Theme.text-secondary;
                     }
                 }
@@ -369,16 +516,16 @@ export component PlayerBar inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 IconButton {
-                    size: 30px;
+                    size: 32px;
                     clicked => { root.toggle-mute(); }
                     if !root.muted && root.volume > 0.0 : IconVolume {
-                        width: 16px;
-                        height: 16px;
+                        width: 18px;
+                        height: 18px;
                         icon-color: Theme.text-secondary;
                     }
                     if root.muted || root.volume == 0.0 : IconVolumeMute {
-                        width: 16px;
-                        height: 16px;
+                        width: 18px;
+                        height: 18px;
                         icon-color: Theme.text-secondary;
                     }
                 }
@@ -386,12 +533,18 @@ export component PlayerBar inherits Rectangle {
 
             VerticalLayout {
                 alignment: center;
-                SeekBar {
-                    width: 90px;
-                    track-height: 3.5px;
-                    thumb-size: 10px;
+                GlassSlider {
+                    width: 96px;
+                    track-height: 5px;
+                    thumb-size: 13px;
                     value: root.muted ? 0.0 : root.volume;
-                    thumb-color: Theme.vol-thumb;
+                    fill-start: Theme.glass-vol-start;
+                    fill-mid: Theme.glass-vol-end;
+                    fill-end: Theme.glass-vol-end;
+                    fill-glow: Theme.glass-vol-glow;
+                    thumb-core: Theme.glass-vol-thumb-core;
+                    thumb-edge: Theme.glass-vol-thumb-edge;
+                    thumb-border: Theme.glass-vol-thumb-border;
                     changed(val) => { root.volume-changed(val); }
                 }
             }

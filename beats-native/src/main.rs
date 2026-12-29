@@ -874,8 +874,12 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             };
 
-            let target = target_lrc_path(Path::new(&lyrics_folder), &song_path);
-            let existing = find_matching_lrc(&song_path, &rt.borrow().lrc_index)
+            let matched = find_matching_lrc(&song_path, &rt.borrow().lrc_index)
+                .filter(|p| p.parent().is_some_and(|dir| dir == Path::new(&lyrics_folder)));
+            let target = matched
+                .clone()
+                .unwrap_or_else(|| target_lrc_path(Path::new(&lyrics_folder), &song_path));
+            let existing = matched
                 .and_then(|p| fs::read_to_string(p).ok())
                 .unwrap_or_default();
             let folder_name = Path::new(&lyrics_folder)
@@ -935,6 +939,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let lib = Rc::clone(&library);
         let rt = Rc::clone(&runtime);
         let state = Rc::clone(&app_state);
+        let pos = Rc::clone(&last_position);
         window.on_editor_save(move || {
             let Some(w) = weak.upgrade() else {
                 return;
@@ -945,19 +950,74 @@ fn main() -> Result<(), slint::PlatformError> {
             if report.has_errors() {
                 return;
             }
-            let Some(target) = rt.borrow().editor_target_path.clone() else {
+            let folder = state.borrow().lyrics_folder.clone();
+            if folder.is_empty() || !Path::new(&folder).is_dir() {
+                w.set_error_message(
+                    "Set a valid Lyrics Folder in Settings before saving .lrc files.".into(),
+                );
                 return;
+            }
+            let folder_path = Path::new(&folder);
+            let target = {
+                let r = rt.borrow();
+                if let Some(ref existing) = r.editor_target_path {
+                    if existing.parent().is_some_and(|dir| dir == folder_path) {
+                        existing.clone()
+                    } else if let Some(ref song_path) = r.active_song_path {
+                        find_matching_lrc(song_path, &r.lrc_index)
+                            .filter(|p| p.parent().is_some_and(|dir| dir == folder_path))
+                            .unwrap_or_else(|| target_lrc_path(folder_path, song_path))
+                    } else {
+                        w.set_error_message(
+                            "Could not determine target .lrc file inside your Lyrics Folder."
+                                .into(),
+                        );
+                        return;
+                    }
+                } else if let Some(ref song_path) = r.active_song_path {
+                    find_matching_lrc(song_path, &r.lrc_index)
+                        .filter(|p| p.parent().is_some_and(|dir| dir == folder_path))
+                        .unwrap_or_else(|| target_lrc_path(folder_path, song_path))
+                } else {
+                    w.set_error_message(
+                        "Play a song first to save its synced lyrics.".into(),
+                    );
+                    return;
+                }
             };
             match save_lrc_with_backup(&target, &text) {
                 Ok(_) => {
-                    w.set_editor_open(false);
-                    let folder = state.borrow().lyrics_folder.clone();
+                    w.set_error_message("".into());
                     refresh_lyrics_folder(&w, &lib, &rt, &state, &folder);
-                    if let Some(active_path) = rt.borrow().active_song_path.clone() {
+                    let active_path = rt.borrow().active_song_path.clone();
+                    if let Some(active_path) = active_path {
                         load_active_song_lyrics(&w, &rt, &active_path);
+                        let now_pos = pos.get();
+                        let next_idx = {
+                            let r = rt.borrow();
+                            active_line_index(
+                                &r.parsed_lyrics.lines,
+                                now_pos,
+                                r.parsed_lyrics.offset_ms,
+                            )
+                            .map(|i| i as i32)
+                            .unwrap_or(-1)
+                        };
+                        rt.borrow_mut().last_lyric_idx = next_idx;
+                        w.set_active_lyric_index(next_idx);
                     }
                     w.set_sync_following(true);
-                    w.invoke_center_active_lyric();
+
+                    // Close the modal and centre lyrics on the next event-loop tick so we do
+                    // not destroy the LyricsEditorModal subtree inside its own clicked callback.
+                    let deferred_weak = weak.clone();
+                    Timer::single_shot(Duration::from_millis(0), move || {
+                        if let Some(w) = deferred_weak.upgrade() {
+                            w.set_editor_open(false);
+                            w.set_sync_following(true);
+                            w.invoke_center_active_lyric();
+                        }
+                    });
                 }
                 Err(err) => {
                     w.set_error_message(format!("Could not save lyrics: {err}").into());

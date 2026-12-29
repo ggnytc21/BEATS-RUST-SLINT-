@@ -609,22 +609,37 @@ export component SongsView inherits Rectangle {
                 alignment: center;
 
                 Rectangle {
-                    height: 36px;
+                    height: 38px;
                     width: toggle-row.preferred-width;
-                    border-radius: Theme.radius-pill;
-                    background: Theme.bg-segment;
+                    border-radius: 19px;
+                    background: @linear-gradient(180deg, Theme.glass-seg-track-top 0%, Theme.glass-seg-track-bottom 100%);
                     border-width: 1px;
-                    border-color: Theme.border-subtle;
+                    border-color: Theme.glass-seg-border;
 
                     toggle-row := HorizontalLayout {
                         padding: 3px;
                         spacing: 3px;
 
                         Rectangle {
-                            height: 30px;
-                            width: list-lbl.preferred-width + 26px;
-                            border-radius: 15px;
-                            background: !root.grid-mode ? Theme.bg-segment-on : transparent;
+                            height: 32px;
+                            width: list-lbl.preferred-width + 28px;
+                            border-radius: 16px;
+                            background: !root.grid-mode
+                                ? @linear-gradient(180deg, Theme.glass-seg-on-top 0%, Theme.glass-seg-on-bottom 100%)
+                                : transparent;
+                            border-width: !root.grid-mode ? 1px : 0px;
+                            border-color: Theme.glass-seg-on-border;
+                            drop-shadow-color: !root.grid-mode ? Theme.glass-seg-on-shadow : transparent;
+                            drop-shadow-blur: !root.grid-mode ? 8px : 0px;
+                            drop-shadow-offset-y: !root.grid-mode ? 2px : 0px;
+
+                            if !root.grid-mode : Rectangle {
+                                x: 10px;
+                                y: 1px;
+                                width: max(0px, parent.width - 20px);
+                                height: 1px;
+                                background: @linear-gradient(90deg, transparent 0%, Theme.glass-sheen-strong 50%, transparent 100%);
+                            }
 
                             TouchArea {
                                 mouse-cursor: pointer;
@@ -633,18 +648,19 @@ export component SongsView inherits Rectangle {
 
                             HorizontalLayout {
                                 alignment: center;
-                                spacing: 5px;
+                                spacing: 6px;
                                 VerticalLayout {
                                     alignment: center;
                                     IconList {
-                                        width: 13px;
-                                        height: 13px;
+                                        width: 15px;
+                                        height: 15px;
+                                        active: !root.grid-mode;
                                         icon-color: !root.grid-mode ? Theme.accent : Theme.text-secondary;
                                     }
                                 }
                                 list-lbl := Text {
                                     text: "List";
-                                    font-size: 12px;
+                                    font-size: 12.5px;
                                     font-weight: !root.grid-mode ? 700 : 500;
                                     color: !root.grid-mode ? Theme.text-primary : Theme.text-secondary;
                                     vertical-alignment: center;
@@ -653,10 +669,25 @@ export component SongsView inherits Rectangle {
                         }
 
                         Rectangle {
-                            height: 30px;
-                            width: grid-lbl.preferred-width + 26px;
-                            border-radius: 15px;
-                            background: root.grid-mode ? Theme.bg-segment-on : transparent;
+                            height: 32px;
+                            width: grid-lbl.preferred-width + 28px;
+                            border-radius: 16px;
+                            background: root.grid-mode
+                                ? @linear-gradient(180deg, Theme.glass-seg-on-top 0%, Theme.glass-seg-on-bottom 100%)
+                                : transparent;
+                            border-width: root.grid-mode ? 1px : 0px;
+                            border-color: Theme.glass-seg-on-border;
+                            drop-shadow-color: root.grid-mode ? Theme.glass-seg-on-shadow : transparent;
+                            drop-shadow-blur: root.grid-mode ? 8px : 0px;
+                            drop-shadow-offset-y: root.grid-mode ? 2px : 0px;
+
+                            if root.grid-mode : Rectangle {
+                                x: 10px;
+                                y: 1px;
+                                width: max(0px, parent.width - 20px);
+                                height: 1px;
+                                background: @linear-gradient(90deg, transparent 0%, Theme.glass-sheen-strong 50%, transparent 100%);
+                            }
 
                             TouchArea {
                                 mouse-cursor: pointer;
@@ -665,18 +696,19 @@ export component SongsView inherits Rectangle {
 
                             HorizontalLayout {
                                 alignment: center;
-                                spacing: 5px;
+                                spacing: 6px;
                                 VerticalLayout {
                                     alignment: center;
                                     IconGrid {
-                                        width: 13px;
-                                        height: 13px;
+                                        width: 15px;
+                                        height: 15px;
+                                        active: root.grid-mode;
                                         icon-color: root.grid-mode ? Theme.accent : Theme.text-secondary;
                                     }
                                 }
                                 grid-lbl := Text {
                                     text: "Grid";
-                                    font-size: 12px;
+                                    font-size: 12.5px;
                                     font-weight: root.grid-mode ? 700 : 500;
                                     color: root.grid-mode ? Theme.text-primary : Theme.text-secondary;
                                     vertical-alignment: center;
