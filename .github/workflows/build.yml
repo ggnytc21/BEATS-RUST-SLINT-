@@ -40,14 +40,14 @@ jobs:
           [Setup]
           AppId={{7B6E3A40-9C2F-4F81-A8D3-2F49E8B17C01}
           AppName=Beats
-          AppVersion=8.0.0
+          AppVersion=8.1.0
           AppPublisher=Beats
           DefaultDirName={autopf}\Beats
           DefaultGroupName=Beats
           PrivilegesRequired=lowest
           PrivilegesRequiredOverridesAllowed=dialog
           OutputDir=$outDir
-          OutputBaseFilename=Beats-Setup-8.0.0
+          OutputBaseFilename=Beats-Setup-8.1.0
           SetupIconFile=$root\assets\icons\beats.ico
           UninstallDisplayIcon={app}\beats.ico
           Compression=lzma2
@@ -105,4 +105,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: beats-installer
-          path: beats-native/target/installer/Beats-Setup-8.0.0.exe
+          path: beats-native/target/installer/Beats-Setup-8.1.0.exe

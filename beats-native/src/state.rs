@@ -17,6 +17,9 @@ pub const DEFAULT_FONT_PERCENT: u16 = 145;
 pub const MIN_SETTINGS_SPACING: u16 = 8;
 pub const MAX_SETTINGS_SPACING: u16 = 64;
 pub const DEFAULT_SETTINGS_SPACING: u16 = 24;
+pub const MIN_ATMOSPHERE_INTENSITY_PCT: u16 = 20;
+pub const MAX_ATMOSPHERE_INTENSITY_PCT: u16 = 150;
+pub const DEFAULT_ATMOSPHERE_INTENSITY_PCT: u16 = 75;
 #[cfg(test)]
 pub const FONT_PRESET_SMALL: u16 = 100;
 #[cfg(test)]
@@ -132,6 +135,55 @@ impl<'de> Deserialize<'de> for LyricsLayout {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AtmosphereEffectMode {
+    #[default]
+    None,
+    Smoke,
+    Snowfall,
+    Fireflies,
+    Starfield,
+}
+
+impl AtmosphereEffectMode {
+    pub fn to_ui_index(self) -> i32 {
+        match self {
+            Self::None => 0,
+            Self::Smoke => 1,
+            Self::Snowfall => 2,
+            Self::Fireflies => 3,
+            Self::Starfield => 4,
+        }
+    }
+
+    pub fn from_ui_index(idx: i32) -> Self {
+        match idx {
+            1 => Self::Smoke,
+            2 => Self::Snowfall,
+            3 => Self::Fireflies,
+            4 => Self::Starfield,
+            _ => Self::None,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for AtmosphereEffectMode {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        Ok(match value.as_str() {
+            Some("smoke") => Self::Smoke,
+            Some("snowfall") => Self::Snowfall,
+            Some("fireflies") => Self::Fireflies,
+            Some("starfield") => Self::Starfield,
+            _ => Self::None,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppState {
@@ -147,6 +199,9 @@ pub struct AppState {
     pub lyrics_font_style: u8,
     pub lyrics_font_percent: u16,
     pub settings_spacing: u16,
+    pub atmosphere_effect: AtmosphereEffectMode,
+    pub atmosphere_zoom_enabled: bool,
+    pub atmosphere_intensity_pct: u16,
     pub recently_played: Vec<RecentEntry>,
     pub favourites: Vec<String>,
     pub playlists: Vec<Playlist>,
@@ -167,6 +222,9 @@ impl Default for AppState {
             lyrics_font_style: 0,
             lyrics_font_percent: DEFAULT_FONT_PERCENT,
             settings_spacing: DEFAULT_SETTINGS_SPACING,
+            atmosphere_effect: AtmosphereEffectMode::None,
+            atmosphere_zoom_enabled: true,
+            atmosphere_intensity_pct: DEFAULT_ATMOSPHERE_INTENSITY_PCT,
             recently_played: Vec::new(),
             favourites: Vec::new(),
             playlists: Vec::new(),
@@ -188,6 +246,9 @@ impl AppState {
         self.settings_spacing = self
             .settings_spacing
             .clamp(MIN_SETTINGS_SPACING, MAX_SETTINGS_SPACING);
+        self.atmosphere_intensity_pct = self
+            .atmosphere_intensity_pct
+            .clamp(MIN_ATMOSPHERE_INTENSITY_PCT, MAX_ATMOSPHERE_INTENSITY_PCT);
         self.recently_played.truncate(RECENT_LIMIT);
     }
 
@@ -402,6 +463,9 @@ mod tests {
             lyrics_font_style: 4,
             lyrics_font_percent: 135,
             settings_spacing: 32,
+            atmosphere_effect: AtmosphereEffectMode::Fireflies,
+            atmosphere_zoom_enabled: false,
+            atmosphere_intensity_pct: 120,
             recently_played: vec![RecentEntry {
                 path: r"D:\Music\song.mp3".to_owned(),
                 played_at: 1700000001,
@@ -436,6 +500,9 @@ mod tests {
         assert_eq!(loaded.lyrics_font_style, 0);
         assert_eq!(loaded.lyrics_font_percent, DEFAULT_FONT_PERCENT);
         assert_eq!(loaded.settings_spacing, DEFAULT_SETTINGS_SPACING);
+        assert_eq!(loaded.atmosphere_effect, AtmosphereEffectMode::None);
+        assert!(loaded.atmosphere_zoom_enabled);
+        assert_eq!(loaded.atmosphere_intensity_pct, DEFAULT_ATMOSPHERE_INTENSITY_PCT);
     }
 
     #[test]
@@ -667,5 +734,29 @@ mod tests {
             fs::write(&path, json).expect("write spacing json");
             assert_eq!(AppState::load_from_path(&path).settings_spacing, expected);
         }
+    }
+
+    #[test]
+    fn atmosphere_settings_round_trip_and_clamp() {
+        let dir = TempDir::new("atmosphere");
+        let path = dir.path.join("state.json");
+
+        let state = AppState {
+            atmosphere_effect: AtmosphereEffectMode::Starfield,
+            atmosphere_zoom_enabled: false,
+            atmosphere_intensity_pct: 250,
+            ..AppState::default()
+        };
+        state.save_to_path(&path).expect("save state");
+        let loaded = AppState::load_from_path(&path);
+        assert_eq!(loaded.atmosphere_effect, AtmosphereEffectMode::Starfield);
+        assert!(!loaded.atmosphere_zoom_enabled);
+        assert_eq!(loaded.atmosphere_intensity_pct, MAX_ATMOSPHERE_INTENSITY_PCT);
+
+        fs::write(&path, br#"{"atmosphere_effect":"unknown","atmosphere_intensity_pct":5}"#)
+            .expect("write fallback");
+        let fallback = AppState::load_from_path(&path);
+        assert_eq!(fallback.atmosphere_effect, AtmosphereEffectMode::None);
+        assert_eq!(fallback.atmosphere_intensity_pct, MIN_ATMOSPHERE_INTENSITY_PCT);
     }
 }

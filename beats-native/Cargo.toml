@@ -1,6 +1,6 @@
 [package]
 name = "beats-native"
-version = "8.0.0"
+version = "8.1.0"
 edition = "2021"
 description = "Beats — offline Windows 11 music player with synced lyrics (Rust + Slint)"
 authors = ["Beats"]
@@ -44,7 +44,7 @@ dirs = "=7.0.0"
 lofty = "=0.26.0"
 
 # Image decoding, thumbnail resizing, and dominant colour sampling (MIT OR Apache-2.0, MSRV 1.88.0).
-image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png"] }
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 
 [build-dependencies]
 # Compiles .slint UI files into native Rust code at build time.

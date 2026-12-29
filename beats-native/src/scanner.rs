@@ -100,6 +100,7 @@ fn is_lrc_file(path: &Path) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DuplicateEntry {
     pub file_name: String,
+    pub path: PathBuf,
     pub size_bytes: u64,
     pub keep: bool,
 }
@@ -161,6 +162,7 @@ pub fn find_duplicate_groups(root: &Path) -> DuplicateScanResult {
                 let size_bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
                 buckets.entry(key).or_default().push(DuplicateEntry {
                     file_name,
+                    path,
                     size_bytes,
                     keep: false,
                 });
@@ -191,6 +193,48 @@ pub fn find_duplicate_groups(root: &Path) -> DuplicateScanResult {
         groups,
         extra_count,
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DuplicateDeleteResult {
+    pub deleted_count: usize,
+    pub failed_count: usize,
+    pub deleted_paths: Vec<PathBuf>,
+}
+
+/// Permanently deletes ONLY `extra` (`keep == false`) duplicate files.
+/// Never deletes a file marked `keep`, and skips any group that has fewer than
+/// 2 entries or no kept entry so the last copy of a song is never removed.
+pub fn delete_duplicate_extras(groups: &[DuplicateGroup]) -> DuplicateDeleteResult {
+    let mut result = DuplicateDeleteResult::default();
+    for group in groups {
+        if group.entries.len() < 2 {
+            continue;
+        }
+        let has_kept = group.entries.iter().any(|e| e.keep);
+        if !has_kept {
+            continue;
+        }
+        for entry in &group.entries {
+            if entry.keep {
+                continue;
+            }
+            if !entry.path.exists() {
+                result.failed_count += 1;
+                continue;
+            }
+            match fs::remove_file(&entry.path) {
+                Ok(()) => {
+                    result.deleted_count += 1;
+                    result.deleted_paths.push(entry.path.clone());
+                }
+                Err(_) => {
+                    result.failed_count += 1;
+                }
+            }
+        }
+    }
+    result
 }
 
 /// Strips trailing copy tags (`" - copy"`, `" copy"`, `" (1)"`..`" (99)"`),
@@ -379,5 +423,56 @@ mod tests {
         // Verify nothing was deleted.
         assert!(dir.path.join("song.mp3").exists());
         assert!(dir.path.join("song (1).mp3").exists());
+    }
+
+    #[test]
+    fn delete_duplicate_extras_removes_only_non_kept_copies() {
+        let dir = TempDir::new("dup_delete");
+        let sub = dir.path.join("sub");
+        fs::create_dir_all(&sub).unwrap();
+
+        let best = dir.path.join("track.mp3");
+        let extra_same_dir = dir.path.join("track (1).mp3");
+        let extra_sub_dir = sub.join("track copy.mp3");
+        let unique = dir.path.join("unique.mp3");
+
+        fs::write(&best, vec![1u8; 4096]).unwrap();
+        fs::write(&extra_same_dir, vec![2u8; 1024]).unwrap();
+        fs::write(&extra_sub_dir, vec![3u8; 512]).unwrap();
+        fs::write(&unique, vec![4u8; 128]).unwrap();
+
+        let scan = find_duplicate_groups(&dir.path);
+        assert_eq!(scan.groups.len(), 1);
+        assert_eq!(scan.extra_count, 2);
+
+        let deleted = delete_duplicate_extras(&scan.groups);
+        assert_eq!(deleted.deleted_count, 2);
+        assert_eq!(deleted.failed_count, 0);
+        assert!(best.exists(), "kept best file must remain");
+        assert!(unique.exists(), "unique file must remain");
+        assert!(!extra_same_dir.exists());
+        assert!(!extra_sub_dir.exists());
+
+        // Safety guard: refuse to delete if a group lacks a kept entry.
+        let unsafe_group = DuplicateGroup {
+            base_name: "unique".to_owned(),
+            entries: vec![
+                DuplicateEntry {
+                    file_name: "unique.mp3".to_owned(),
+                    path: unique.clone(),
+                    size_bytes: 128,
+                    keep: false,
+                },
+                DuplicateEntry {
+                    file_name: "unique (1).mp3".to_owned(),
+                    path: unique.clone(),
+                    size_bytes: 128,
+                    keep: false,
+                },
+            ],
+        };
+        let guarded = delete_duplicate_extras(&[unsafe_group]);
+        assert_eq!(guarded.deleted_count, 0);
+        assert!(unique.exists());
     }
 }

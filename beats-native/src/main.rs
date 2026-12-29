@@ -11,7 +11,8 @@ mod text;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -24,8 +25,8 @@ use slint::{
 
 use covers::{
     default_cache_dir, extract_cover_palette, fallback_index_for_album, lighten_rgb,
-    load_cached_thumbnail_rgba, BlurredBgCache, CoverPalette, FallbackCovers, Rgb,
-    ThumbnailMemoryCache, THUMB_SIZE,
+    load_cached_thumbnail_rgba, resolve_and_cache_song_cover, BlurredBgCache, CoverPalette,
+    DirImageCache, FallbackCovers, Rgb, ThumbnailMemoryCache, THUMB_SIZE,
 };
 use library::{compute_grid_columns, Library, SongRecord};
 use lyrics::{
@@ -35,11 +36,14 @@ use lyrics::{
 };
 use playback::{format_time, PlaybackEngine, PlaybackStatus, RepeatMode, TrackInfo};
 use playlists::PlaylistStore;
-use scanner::{find_duplicate_groups, format_file_size, scan_lyrics_folder};
+use scanner::{
+    delete_duplicate_extras, find_duplicate_groups, format_file_size, scan_lyrics_folder,
+    DuplicateGroup,
+};
 use state::{
-    AccentMode, AppState, NowPlayingBackground, ThemeMode, ThemeStyle, MAX_ACCENT_INDEX,
-    MAX_FONT_PERCENT, MAX_FONT_STYLE_INDEX, MAX_SETTINGS_SPACING, MIN_FONT_PERCENT,
-    MIN_SETTINGS_SPACING,
+    AccentMode, AppState, AtmosphereEffectMode, NowPlayingBackground, ThemeMode, ThemeStyle,
+    MAX_ACCENT_INDEX, MAX_ATMOSPHERE_INTENSITY_PCT, MAX_FONT_PERCENT, MAX_FONT_STYLE_INDEX,
+    MAX_SETTINGS_SPACING, MIN_ATMOSPHERE_INTENSITY_PCT, MIN_FONT_PERCENT, MIN_SETTINGS_SPACING,
 };
 use text::decode_html_entities;
 
@@ -63,6 +67,7 @@ struct AppRuntime {
     last_lyric_idx: i32,
     external_toast_ticks: u32,
     current_grid_cols: usize,
+    songs_filter: i32, // 0 = All, 1 = Has Lyrics, 2 = No Lyrics
     pending_playlist_song_path: Option<String>,
     editor_target_path: Option<PathBuf>,
     playlist_store: PlaylistStore,
@@ -109,6 +114,7 @@ impl AppRuntime {
             last_lyric_idx: -1,
             external_toast_ticks: 0,
             current_grid_cols: 4,
+            songs_filter: 0,
             pending_playlist_song_path: None,
             editor_target_path: None,
             playlist_store: PlaylistStore::default(),
@@ -148,6 +154,22 @@ impl AppRuntime {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    let initial_cli_path = std::env::args().nth(1).map(|arg| {
+        let raw_path = PathBuf::from(&arg);
+        strip_windows_verbatim(fs::canonicalize(&raw_path).unwrap_or(raw_path))
+    });
+
+    // Single-instance guard: if Beats is already running, forward the file path
+    // to the existing window and exit cleanly without opening a second window.
+    let _instance_lock = match try_acquire_instance_lock() {
+        InstanceLockOutcome::Primary(file) => Some(file),
+        InstanceLockOutcome::Secondary => {
+            enqueue_open_request(initial_cli_path.as_deref());
+            return Ok(());
+        }
+        InstanceLockOutcome::Unavailable => None,
+    };
+
     let window = BeatsWindow::new()?;
     if let Some((w, h, rgba)) = decode_app_icon_from_ico(APP_ICON_ICO) {
         let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&rgba, w, h);
@@ -160,6 +182,8 @@ fn main() -> Result<(), slint::PlatformError> {
     let library: Rc<RefCell<Library>> = Rc::new(RefCell::new(Library::default()));
     let runtime = Rc::new(RefCell::new(AppRuntime::new()));
     let prev_nav_before_search: Rc<RefCell<String>> = Rc::new(RefCell::new("home".to_owned()));
+    let last_duplicate_groups: Rc<RefCell<Vec<DuplicateGroup>>> =
+        Rc::new(RefCell::new(Vec::new()));
 
     // Load persisted state BEFORE first frame so the UI never flashes defaults.
     let app_state = Rc::new(RefCell::new(AppState::load()));
@@ -177,21 +201,8 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // Optional CLI argument (opened directly from Windows Explorer / default app association).
     // Music & lyrics folders and lrc_index are already loaded above, so lyrics auto-sync immediately.
-    if let Some(arg) = std::env::args().nth(1) {
-        let raw_path = PathBuf::from(&arg);
-        let path = fs::canonicalize(&raw_path).unwrap_or(raw_path);
-        let fallback_title = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("Unknown Track")
-            .to_owned();
-        window.set_active_nav("now-playing".into());
-        engine.play_path(
-            path,
-            decode_html_entities(&fallback_title),
-            "Unknown Artist".to_owned(),
-            true,
-        );
+    if let Some(path) = initial_cli_path {
+        open_audio_file_in_player(&window, &engine, path, false);
     }
 
     // Theme toggle (Sidebar, Settings, and Now Playing)
@@ -248,6 +259,51 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut s = state.borrow_mut();
             s.settings_spacing = clamped as u16;
             save_state_or_banner(&w, &s);
+        });
+    }
+
+    // Background atmosphere effect (effect type, zoom toggle, intensity)
+    {
+        let weak = window.as_weak();
+        let state = Rc::clone(&app_state);
+        window.on_atmosphere_changed(move |cfg| {
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            let effect_mode = match cfg.effect {
+                AtmosphereEffect::Smoke => AtmosphereEffectMode::Smoke,
+                AtmosphereEffect::Snowfall => AtmosphereEffectMode::Snowfall,
+                AtmosphereEffect::Fireflies => AtmosphereEffectMode::Fireflies,
+                AtmosphereEffect::Starfield => AtmosphereEffectMode::Starfield,
+                AtmosphereEffect::None => AtmosphereEffectMode::None,
+            };
+            let pct = (cfg.intensity * 100.0)
+                .round()
+                .clamp(MIN_ATMOSPHERE_INTENSITY_PCT as f32, MAX_ATMOSPHERE_INTENSITY_PCT as f32)
+                as u16;
+            let mut s = state.borrow_mut();
+            s.atmosphere_effect = effect_mode;
+            s.atmosphere_zoom_enabled = cfg.zoom_enabled;
+            s.atmosphere_intensity_pct = pct;
+            w.set_atmosphere(atmosphere_to_ui(&s));
+            save_state_or_banner(&w, &s);
+        });
+    }
+
+    // Songs view filter (0 = All, 1 = Has Lyrics, 2 = No Lyrics)
+    {
+        let weak = window.as_weak();
+        let lib = Rc::clone(&library);
+        let rt = Rc::clone(&runtime);
+        let state = Rc::clone(&app_state);
+        window.on_songs_filter_changed(move |mode| {
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            let clamped = mode.clamp(0, 2);
+            rt.borrow_mut().songs_filter = clamped;
+            w.set_songs_filter(clamped);
+            refresh_songs_list_and_grid(&w, &lib, &rt, &state);
         });
     }
 
@@ -379,57 +435,70 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Settings: Find Duplicates (read-only)
+    // Settings: Find Duplicates (read-only until user confirms "Keep Best Ones")
     {
         let weak = window.as_weak();
         let state = Rc::clone(&app_state);
+        let dup_cache = Rc::clone(&last_duplicate_groups);
         window.on_find_duplicates(move || {
             let Some(w) = weak.upgrade() else {
                 return;
             };
             let folder = state.borrow().music_folder.clone();
-            w.set_duplicates_scanned(true);
+            run_duplicate_scan_into_ui(&w, &folder, &dup_cache, "");
+        });
+    }
 
-            if folder.is_empty() {
-                w.set_duplicate_group_count(0);
-                w.set_duplicate_extra_count(0);
-                w.set_duplicate_status_message(
-                    "Select a Music Folder first to find duplicates.".into(),
-                );
-                w.set_duplicate_rows(ModelRc::from(Rc::new(VecModel::<DuplicateRowItem>::default())));
+    // Settings: Confirm "Keep Best Ones" (deletes ONLY lower-quality extra copies)
+    {
+        let weak = window.as_weak();
+        let state = Rc::clone(&app_state);
+        let lib = Rc::clone(&library);
+        let rt = Rc::clone(&runtime);
+        let eng = Rc::clone(&engine);
+        let dup_cache = Rc::clone(&last_duplicate_groups);
+        window.on_confirm_keep_best(move || {
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            let groups = dup_cache.borrow().clone();
+            if groups.is_empty() {
                 return;
             }
+            let result = delete_duplicate_extras(&groups);
 
-            let scan = find_duplicate_groups(Path::new(&folder));
-            if !scan.exists {
-                w.set_duplicate_group_count(0);
-                w.set_duplicate_extra_count(0);
-                w.set_duplicate_status_message(
-                    "Folder not found. Connect the drive or choose a new folder.".into(),
-                );
-                w.set_duplicate_rows(ModelRc::from(Rc::new(VecModel::<DuplicateRowItem>::default())));
-                return;
+            // If the currently playing file was deleted, stop playback cleanly.
+            let active_deleted = rt.borrow().active_song_path.as_ref().is_some_and(|active| {
+                result
+                    .deleted_paths
+                    .iter()
+                    .any(|p| p == active || p.to_string_lossy().eq_ignore_ascii_case(&active.to_string_lossy()))
+            });
+            if active_deleted {
+                eng.stop();
+                rt.borrow_mut().active_song_path = None;
+                rt.borrow_mut().last_lyric_idx = -1;
             }
 
-            let mut rows = Vec::new();
-            for group in &scan.groups {
-                let entry_count = group.entries.len();
-                for (idx, entry) in group.entries.iter().enumerate() {
-                    rows.push(DuplicateRowItem {
-                        group_label: group.base_name.as_str().into(),
-                        file_name: entry.file_name.as_str().into(),
-                        file_size: format_file_size(entry.size_bytes).into(),
-                        is_keep: entry.keep,
-                        show_group_header: idx == 0,
-                        show_divider: idx + 1 < entry_count,
-                    });
-                }
-            }
+            let folder = state.borrow().music_folder.clone();
+            refresh_music_folder(&w, &lib, &rt, &state, &eng, &folder);
+            let lyrics_folder = state.borrow().lyrics_folder.clone();
+            refresh_lyrics_folder(&w, &lib, &rt, &state, &lyrics_folder);
+            refresh_recent_and_favourites(&w, &lib, &rt, &state);
+            refresh_playlist_models(&w, &lib, &rt, &state);
 
-            w.set_duplicate_group_count(scan.groups.len() as i32);
-            w.set_duplicate_extra_count(scan.extra_count as i32);
-            w.set_duplicate_status_message("".into());
-            w.set_duplicate_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
+            let status = if result.failed_count > 0 {
+                format!(
+                    "Deleted {} extra duplicate copy/copies ({} failed). Kept the best copy in each group.",
+                    result.deleted_count, result.failed_count
+                )
+            } else {
+                format!(
+                    "Deleted {} extra duplicate copy/copies. Kept the best copy in each group.",
+                    result.deleted_count
+                )
+            };
+            run_duplicate_scan_into_ui(&w, &folder, &dup_cache, &status);
         });
     }
 
@@ -1257,6 +1326,16 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             };
 
+            // Check for single-instance handoff requests (another file double-clicked in Explorer).
+            if let Some(req_path) = poll_open_requests() {
+                w.window().set_minimized(false);
+                let _ = w.show();
+                focus_existing_window();
+                if let Some(audio_path) = req_path {
+                    open_audio_file_in_player(&w, &eng, audio_path, true);
+                }
+            }
+
             // Responsive uniform grid columns when window is resized.
             let scale = w.window().scale_factor().max(0.5);
             let logical_w = (w.window().size().width as f32) / scale;
@@ -1381,7 +1460,21 @@ fn on_track_started(
             let t = decode_html_entities(&track.title);
             let a = decode_html_entities(&track.artist);
             let fb = fallback_index_for_album("Unknown Album", &a);
-            (t, a, "Unknown Album".to_owned(), false, String::new(), fb)
+            // Resolve art for external files outside the library using (a) embedded,
+            // (b) same-stem image, (c) same-folder image only (music_root = None).
+            let resolved = {
+                let cache_dir = runtime.borrow().cover_cache_dir.clone();
+                cache_dir.map(|dir| {
+                    let mut dir_cache = DirImageCache::new();
+                    resolve_and_cache_song_cover(&track.path, None, &dir, &mut dir_cache)
+                })
+            };
+            match resolved {
+                Some(res) if res.has_real_cover => {
+                    (t, a, "Unknown Album".to_owned(), true, res.cache_key, fb)
+                }
+                _ => (t, a, "Unknown Album".to_owned(), false, String::new(), fb),
+            }
         }
     };
 
@@ -1561,6 +1654,7 @@ fn apply_state_to_ui(window: &BeatsWindow, state: &AppState) {
             .settings_spacing
             .clamp(MIN_SETTINGS_SPACING, MAX_SETTINGS_SPACING) as i32,
     );
+    window.set_atmosphere(atmosphere_to_ui(state));
     window.set_music_folder(state.music_folder.as_str().into());
     window.set_lyrics_folder(state.lyrics_folder.as_str().into());
 }
@@ -1670,9 +1764,10 @@ fn refresh_music_folder(
 
     let cols = rt.current_grid_cols;
     let album_rows = build_album_rows_n(&scanned, cols, &mut rt);
-    let song_grid_rows = build_song_grid_rows_n(&all_song_rows, cols);
+    let filtered_song_rows = filter_song_rows_vec(&all_song_rows, rt.songs_filter);
+    let song_grid_rows = build_song_grid_rows_n(&filtered_song_rows, cols);
 
-    window.set_songs_rows(ModelRc::from(Rc::new(VecModel::from(all_song_rows))));
+    window.set_songs_rows(ModelRc::from(Rc::new(VecModel::from(filtered_song_rows))));
     window.set_songs_grid_rows(ModelRc::from(Rc::new(VecModel::from(song_grid_rows))));
     window.set_album_rows(ModelRc::from(Rc::new(VecModel::from(album_rows))));
     window.set_artist_rows(ModelRc::from(Rc::new(VecModel::from(artist_rows))));
@@ -1713,7 +1808,8 @@ fn rebuild_grid_models(
         .map(|(idx, song)| song_to_row(idx, song, &s, &mut rt))
         .collect();
     let album_rows = build_album_rows_n(&borrowed, cols, &mut rt);
-    let song_grid_rows = build_song_grid_rows_n(&all_song_rows, cols);
+    let filtered_song_rows = filter_song_rows_vec(&all_song_rows, rt.songs_filter);
+    let song_grid_rows = build_song_grid_rows_n(&filtered_song_rows, cols);
 
     window.set_songs_grid_rows(ModelRc::from(Rc::new(VecModel::from(song_grid_rows))));
     window.set_album_rows(ModelRc::from(Rc::new(VecModel::from(album_rows))));
@@ -1723,7 +1819,7 @@ fn refresh_lyrics_folder(
     window: &BeatsWindow,
     library: &Rc<RefCell<Library>>,
     runtime: &Rc<RefCell<AppRuntime>>,
-    _state: &Rc<RefCell<AppState>>,
+    state: &Rc<RefCell<AppState>>,
     folder: &str,
 ) {
     if folder.is_empty() {
@@ -1733,6 +1829,7 @@ fn refresh_lyrics_folder(
         window.set_lyrics_matched_count(0);
         window.set_playlists_lyrics_unset(true);
         window.set_songs_with_lyrics(ModelRc::from(Rc::new(VecModel::<SongLyricItem>::default())));
+        refresh_songs_list_and_grid(window, library, runtime, state);
         return;
     }
 
@@ -1765,6 +1862,7 @@ fn refresh_lyrics_folder(
     window.set_lyrics_count(result.count as i32);
     window.set_lyrics_matched_count(matched_items.len() as i32);
     window.set_songs_with_lyrics(ModelRc::from(Rc::new(VecModel::from(matched_items))));
+    refresh_songs_list_and_grid(window, library, runtime, state);
 }
 
 fn can_mutate_playlists(state: &AppState) -> bool {
@@ -1951,7 +2049,8 @@ fn refresh_all_song_models_favourites(
         .enumerate()
         .map(|(i, song)| song_to_row(i, song, &s, &mut rt))
         .collect();
-    window.set_songs_rows(ModelRc::from(Rc::new(VecModel::from(all_rows))));
+    let filtered = filter_song_rows_vec(&all_rows, rt.songs_filter);
+    window.set_songs_rows(ModelRc::from(Rc::new(VecModel::from(filtered))));
 
     let q = window.get_search_query().to_string();
     if !q.trim().is_empty() {
@@ -1985,6 +2084,7 @@ fn song_to_row(
     state: &AppState,
     runtime: &mut AppRuntime,
 ) -> SongRowItem {
+    let has_lyrics = find_matching_lrc(&song.path, &runtime.lrc_index).is_some();
     let cover =
         runtime.resolve_cover_image(song.has_real_cover, &song.cover_cache_key, song.fallback_index);
     SongRowItem {
@@ -1994,9 +2094,263 @@ fn song_to_row(
         album: song.album.as_str().into(),
         duration: format_time(song.duration_secs as f64).into(),
         is_favourite: state.is_favourite(&song.path.to_string_lossy()),
+        has_lyrics,
         cover,
         has_real_cover: song.has_real_cover,
     }
+}
+
+fn filter_song_rows_vec(rows: &[SongRowItem], filter_mode: i32) -> Vec<SongRowItem> {
+    match filter_mode {
+        1 => rows.iter().filter(|r| r.has_lyrics).cloned().collect(),
+        2 => rows.iter().filter(|r| !r.has_lyrics).cloned().collect(),
+        _ => rows.to_vec(),
+    }
+}
+
+fn refresh_songs_list_and_grid(
+    window: &BeatsWindow,
+    library: &Rc<RefCell<Library>>,
+    runtime: &Rc<RefCell<AppRuntime>>,
+    state: &Rc<RefCell<AppState>>,
+) {
+    let borrowed = library.borrow();
+    let s = state.borrow();
+    let mut rt = runtime.borrow_mut();
+    let all_rows: Vec<SongRowItem> = borrowed
+        .songs
+        .iter()
+        .enumerate()
+        .map(|(i, song)| song_to_row(i, song, &s, &mut rt))
+        .collect();
+    let filtered = filter_song_rows_vec(&all_rows, rt.songs_filter);
+    let cols = rt.current_grid_cols;
+    let grid_rows = build_song_grid_rows_n(&filtered, cols);
+    window.set_songs_rows(ModelRc::from(Rc::new(VecModel::from(filtered))));
+    window.set_songs_grid_rows(ModelRc::from(Rc::new(VecModel::from(grid_rows))));
+}
+
+fn atmosphere_to_ui(state: &AppState) -> AtmosphereSettings {
+    let effect = match state.atmosphere_effect {
+        AtmosphereEffectMode::None => AtmosphereEffect::None,
+        AtmosphereEffectMode::Smoke => AtmosphereEffect::Smoke,
+        AtmosphereEffectMode::Snowfall => AtmosphereEffect::Snowfall,
+        AtmosphereEffectMode::Fireflies => AtmosphereEffect::Fireflies,
+        AtmosphereEffectMode::Starfield => AtmosphereEffect::Starfield,
+    };
+    let pct = state
+        .atmosphere_intensity_pct
+        .clamp(MIN_ATMOSPHERE_INTENSITY_PCT, MAX_ATMOSPHERE_INTENSITY_PCT);
+    AtmosphereSettings {
+        effect,
+        zoom_enabled: state.atmosphere_zoom_enabled,
+        intensity: (pct as f32) / 100.0,
+    }
+}
+
+fn run_duplicate_scan_into_ui(
+    window: &BeatsWindow,
+    folder: &str,
+    dup_cache: &Rc<RefCell<Vec<DuplicateGroup>>>,
+    override_status: &str,
+) {
+    window.set_duplicates_scanned(true);
+    if folder.is_empty() {
+        dup_cache.borrow_mut().clear();
+        window.set_duplicate_group_count(0);
+        window.set_duplicate_extra_count(0);
+        window.set_duplicate_status_message(
+            "Select a Music Folder first to find duplicates.".into(),
+        );
+        window.set_duplicate_rows(ModelRc::from(Rc::new(VecModel::<DuplicateRowItem>::default())));
+        return;
+    }
+
+    let scan = find_duplicate_groups(Path::new(folder));
+    if !scan.exists {
+        dup_cache.borrow_mut().clear();
+        window.set_duplicate_group_count(0);
+        window.set_duplicate_extra_count(0);
+        window.set_duplicate_status_message(
+            "Folder not found. Connect the drive or choose a new folder.".into(),
+        );
+        window.set_duplicate_rows(ModelRc::from(Rc::new(VecModel::<DuplicateRowItem>::default())));
+        return;
+    }
+
+    let mut rows = Vec::new();
+    for group in &scan.groups {
+        let entry_count = group.entries.len();
+        for (idx, entry) in group.entries.iter().enumerate() {
+            rows.push(DuplicateRowItem {
+                group_label: group.base_name.as_str().into(),
+                file_name: entry.file_name.as_str().into(),
+                file_size: format_file_size(entry.size_bytes).into(),
+                is_keep: entry.keep,
+                show_group_header: idx == 0,
+                show_divider: idx + 1 < entry_count,
+            });
+        }
+    }
+
+    window.set_duplicate_group_count(scan.groups.len() as i32);
+    window.set_duplicate_extra_count(scan.extra_count as i32);
+    window.set_duplicate_status_message(override_status.into());
+    window.set_duplicate_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
+    *dup_cache.borrow_mut() = scan.groups;
+}
+
+fn open_audio_file_in_player(
+    window: &BeatsWindow,
+    engine: &Rc<PlaybackEngine>,
+    path: PathBuf,
+    stop_first: bool,
+) {
+    if stop_first {
+        engine.stop();
+    }
+    let fallback_title = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Unknown Track")
+        .to_owned();
+    window.set_active_nav("now-playing".into());
+    engine.play_path(
+        path,
+        decode_html_entities(&fallback_title),
+        "Unknown Artist".to_owned(),
+        true,
+    );
+}
+
+enum InstanceLockOutcome {
+    Primary(File),
+    Secondary,
+    Unavailable,
+}
+
+fn app_data_dir() -> Option<PathBuf> {
+    dirs::config_dir().map(|base| base.join(state::APP_DIR_NAME))
+}
+
+fn open_requests_dir() -> Option<PathBuf> {
+    app_data_dir().map(|d| d.join("open-requests"))
+}
+
+fn try_acquire_instance_lock() -> InstanceLockOutcome {
+    let Some(dir) = app_data_dir() else {
+        return InstanceLockOutcome::Unavailable;
+    };
+    if fs::create_dir_all(&dir).is_err() {
+        return InstanceLockOutcome::Unavailable;
+    }
+    let lock_path = dir.join("instance.lock");
+    let Ok(file) = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+    else {
+        return InstanceLockOutcome::Unavailable;
+    };
+    match file.try_lock() {
+        Ok(()) => InstanceLockOutcome::Primary(file),
+        Err(TryLockError::WouldBlock) => InstanceLockOutcome::Secondary,
+        Err(TryLockError::Error(_)) => InstanceLockOutcome::Unavailable,
+    }
+}
+
+fn enqueue_open_request(file_path: Option<&Path>) {
+    let Some(dir) = open_requests_dir() else {
+        return;
+    };
+    if fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let stem = format!("req-{nanos:020}-{pid}");
+    let tmp = dir.join(format!("{stem}.tmp"));
+    let dest = dir.join(format!("{stem}.txt"));
+    let payload = file_path
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if let Ok(mut f) = File::create(&tmp) {
+        if f.write_all(payload.as_bytes()).is_ok() {
+            let _ = f.sync_all();
+            drop(f);
+            let _ = fs::rename(&tmp, &dest);
+            return;
+        }
+    }
+    let _ = fs::remove_file(&tmp);
+}
+
+/// Reads and removes any queued single-instance open requests.
+/// Returns `Some(Some(path))` to open a file, `Some(None)` for focus-only, or `None` if idle.
+fn poll_open_requests() -> Option<Option<PathBuf>> {
+    let dir = open_requests_dir()?;
+    if !dir.is_dir() {
+        return None;
+    }
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return None;
+    };
+    let mut files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("txt"))
+        .collect();
+    if files.is_empty() {
+        return None;
+    }
+    files.sort();
+    let mut latest: Option<PathBuf> = None;
+    for path in files {
+        if let Ok(raw) = fs::read_to_string(&path) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                latest = Some(PathBuf::from(trimmed));
+            }
+        }
+        let _ = fs::remove_file(&path);
+    }
+    Some(latest)
+}
+
+#[cfg(windows)]
+fn focus_existing_window() {
+    #[link(name = "user32")]
+    extern "system" {
+        fn FindWindowW(class_name: *const u16, window_name: *const u16) -> isize;
+        fn ShowWindow(hwnd: isize, cmd_show: i32) -> i32;
+        fn SetForegroundWindow(hwnd: isize) -> i32;
+    }
+    const SW_RESTORE: i32 = 9;
+    let title: Vec<u16> = "Beats\0".encode_utf16().collect();
+    unsafe {
+        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+        if hwnd != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+            SetForegroundWindow(hwnd);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn focus_existing_window() {}
+
+fn strip_windows_verbatim(path: PathBuf) -> PathBuf {
+    if let Some(s) = path.to_str() {
+        if let Some(stripped) = s.strip_prefix(r"\\?\") {
+            return PathBuf::from(stripped);
+        }
+    }
+    path
 }
 
 fn song_to_card(
@@ -2102,6 +2456,7 @@ fn build_song_grid_rows_n(songs: &[SongRowItem], cols: usize) -> Vec<SongGridRow
         album: "".into(),
         duration: "".into(),
         is_favourite: false,
+        has_lyrics: false,
         cover: Default::default(),
         has_real_cover: false,
     };

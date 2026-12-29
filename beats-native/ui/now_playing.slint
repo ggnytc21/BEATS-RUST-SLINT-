@@ -4,6 +4,7 @@ import {
     IconChevronLeft, IconAccentStyle, IconSun, IconMoon,
     IconHeart, IconPencil, IconUpload, IconClose,
 } from "icons.slint";
+import { AtmosphereEffect, AtmosphereSettings, BeatsAtmosphere } from "beats_atmosphere.slint";
 
 export struct LyricLineItem {
     index: int,
@@ -97,6 +98,11 @@ export component NowPlayingView inherits Rectangle {
     in property <int> lyrics-font-style: 0;
     in property <int> lyrics-font-percent: 145;
     in property <int> lyrics-layout: 0; // 0 = cover, 1 = centre
+    in property <AtmosphereSettings> atmosphere: {
+        effect: AtmosphereEffect.none,
+        zoom-enabled: true,
+        intensity: 0.75,
+    };
     in property <bool> show-external-toast: false;
 
     callback back-home();
@@ -200,14 +206,26 @@ export component NowPlayingView inherits Rectangle {
     background: @linear-gradient(135deg, root.bg-start 0%, root.bg-end 100%);
     clip: true;
 
-    // Blurred cover background (Mode 0) with readability dim scrim for both dark and light themes
-    if root.bg-mode == 0 : Image {
+    // Blurred cover background (Mode 0) with optional slow zoom and readability dim scrim
+    if root.bg-mode == 0 : bg-zoom-layer := Rectangle {
         x: 0px;
         y: 0px;
         width: root.width;
         height: root.height;
-        source: root.bg-image;
-        image-fit: ImageFit.cover;
+        clip: true;
+
+        property <float> zoom-scale: root.atmosphere.zoom-enabled
+            ? (1.0 + 0.04 * (1.0 + sin((animation-tick() / 1s) * 20deg)))
+            : 1.0;
+
+        Image {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: parent.width * bg-zoom-layer.zoom-scale;
+            height: parent.height * bg-zoom-layer.zoom-scale;
+            source: root.bg-image;
+            image-fit: ImageFit.cover;
+        }
     }
 
     if root.bg-mode == 0 : Rectangle {
@@ -216,6 +234,14 @@ export component NowPlayingView inherits Rectangle {
         width: root.width;
         height: root.height;
         background: @linear-gradient(180deg, Theme.np-blur-dim-top 0%, Theme.np-blur-dim-bottom 100%);
+    }
+
+    BeatsAtmosphere {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        atmosphere: root.atmosphere;
     }
 
     VerticalLayout {

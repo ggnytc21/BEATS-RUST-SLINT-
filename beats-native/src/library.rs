@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
 use lofty::file::{AudioFile, TaggedFileExt};
@@ -11,7 +10,7 @@ use lofty::probe::Probe;
 use lofty::tag::{Accessor, TagType};
 
 use crate::covers::{
-    cover_cache_key, extract_and_cache_cover, fallback_index_for_album, CoverExtractStatus,
+    fallback_index_for_album, resolve_and_cache_song_cover, CoverExtractStatus, DirImageCache,
 };
 use crate::text::decode_html_entities;
 
@@ -160,50 +159,47 @@ impl Library {
         lib.no_tag_count = no_tag_count;
         lib.empty_title_count = empty_title_count;
 
-        // Extract one 256px PNG thumbnail per album into cover_cache_dir.
+        // Resolve album art per song (using a single DirImageCache per scan so each folder is listed once).
         if let Some(cache_dir) = cover_cache_dir {
+            let mut dir_cache = DirImageCache::new();
             let mut real_count = 0usize;
             let mut fallback_count = 0usize;
             let mut error_count = 0usize;
 
+            for song in &mut lib.songs {
+                let resolved = resolve_and_cache_song_cover(
+                    &song.path,
+                    Some(root),
+                    cache_dir,
+                    &mut dir_cache,
+                );
+                song.has_real_cover = resolved.has_real_cover;
+                song.cover_cache_key = resolved.cache_key;
+                if resolved.has_real_cover {
+                    real_count += 1;
+                } else {
+                    fallback_count += 1;
+                    if resolved.status == CoverExtractStatus::Error {
+                        error_count += 1;
+                    }
+                }
+            }
+
+            // An AlbumGroup uses the first song in the group that has real art.
             for album in &mut lib.albums {
-                let key = cover_cache_key(&album.title, &album.artist);
                 let fb_idx = fallback_index_for_album(&album.title, &album.artist);
-                let mut found_real = false;
-                let mut saw_error = false;
-
-                for &song_idx in &album.song_indices {
-                    let song_path = &lib.songs[song_idx].path;
-                    match extract_and_cache_cover(song_path, cache_dir, &key) {
-                        CoverExtractStatus::Extracted | CoverExtractStatus::AlreadyCached => {
-                            found_real = true;
-                            break;
-                        }
-                        CoverExtractStatus::Error => {
-                            saw_error = true;
-                        }
-                        CoverExtractStatus::NoPicture => {}
-                    }
-                }
-
-                if !found_real && saw_error {
-                    error_count += 1;
-                }
-
-                album.has_real_cover = found_real;
-                album.cover_cache_key = key.clone();
                 album.fallback_index = fb_idx;
-
-                for &song_idx in &album.song_indices {
-                    let song = &mut lib.songs[song_idx];
-                    song.has_real_cover = found_real;
-                    song.cover_cache_key = key.clone();
-                    song.fallback_index = fb_idx;
-                    if found_real {
-                        real_count += 1;
-                    } else {
-                        fallback_count += 1;
-                    }
+                if let Some(first_real) = album
+                    .song_indices
+                    .iter()
+                    .map(|&i| &lib.songs[i])
+                    .find(|s| s.has_real_cover)
+                {
+                    album.has_real_cover = true;
+                    album.cover_cache_key = first_real.cover_cache_key.clone();
+                } else {
+                    album.has_real_cover = false;
+                    album.cover_cache_key = String::new();
                 }
             }
 
@@ -307,66 +303,61 @@ pub fn pick_field_by_priority(
 /// preserving Hindi/Unicode text and decoding HTML entities.
 /// Returns `None` if the file cannot be opened/parsed (never panics).
 pub fn read_song_tags_detailed(path: &Path) -> Option<TagReadResult> {
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        let tagged_file = Probe::open(path).ok()?.read().ok()?;
-        let duration_secs = tagged_file.properties().duration().as_secs();
-        let tags = tagged_file.tags();
+    let tagged_file = Probe::open(path).ok()?.read().ok()?;
+    let duration_secs = tagged_file.properties().duration().as_secs();
+    let tags = tagged_file.tags();
 
-        let fallback_title = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("Unknown Title")
-            .to_owned();
+    let fallback_title = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Unknown Title")
+        .to_owned();
 
-        let title_candidates: Vec<(TagType, Option<String>)> = tags
-            .iter()
-            .map(|t| (t.tag_type(), t.title().map(|s| s.into_owned())))
-            .collect();
-        let artist_candidates: Vec<(TagType, Option<String>)> = tags
-            .iter()
-            .map(|t| (t.tag_type(), t.artist().map(|s| s.into_owned())))
-            .collect();
-        let album_candidates: Vec<(TagType, Option<String>)> = tags
-            .iter()
-            .map(|t| (t.tag_type(), t.album().map(|s| s.into_owned())))
-            .collect();
+    let title_candidates: Vec<(TagType, Option<String>)> = tags
+        .iter()
+        .map(|t| (t.tag_type(), t.title().map(|s| s.into_owned())))
+        .collect();
+    let artist_candidates: Vec<(TagType, Option<String>)> = tags
+        .iter()
+        .map(|t| (t.tag_type(), t.artist().map(|s| s.into_owned())))
+        .collect();
+    let album_candidates: Vec<(TagType, Option<String>)> = tags
+        .iter()
+        .map(|t| (t.tag_type(), t.album().map(|s| s.into_owned())))
+        .collect();
 
-        let parsed_title = pick_field_by_priority(&title_candidates);
-        let outcome = if tags.is_empty() {
-            TagReadOutcome::NoTag
-        } else if parsed_title.is_none() {
-            TagReadOutcome::EmptyTitle
-        } else {
-            TagReadOutcome::Ok
-        };
+    let parsed_title = pick_field_by_priority(&title_candidates);
+    let outcome = if tags.is_empty() {
+        TagReadOutcome::NoTag
+    } else if parsed_title.is_none() {
+        TagReadOutcome::EmptyTitle
+    } else {
+        TagReadOutcome::Ok
+    };
 
-        let title = parsed_title.unwrap_or(fallback_title);
-        let artist = pick_field_by_priority(&artist_candidates)
-            .unwrap_or_else(|| "Unknown Artist".to_owned());
-        let album = pick_field_by_priority(&album_candidates)
-            .unwrap_or_else(|| "Unknown Album".to_owned());
+    let title = parsed_title.unwrap_or(fallback_title);
+    let artist = pick_field_by_priority(&artist_candidates)
+        .unwrap_or_else(|| "Unknown Artist".to_owned());
+    let album = pick_field_by_priority(&album_candidates)
+        .unwrap_or_else(|| "Unknown Album".to_owned());
 
-        let fallback_index = fallback_index_for_album(&album, &artist);
-        let cache_key = cover_cache_key(&album, &artist);
+    let fallback_index = fallback_index_for_album(&album, &artist);
 
-        Some(TagReadResult {
-            song: SongRecord {
-                path: path.to_path_buf(),
-                title,
-                artist,
-                album,
-                duration_secs,
-                has_real_cover: false,
-                cover_cache_key: cache_key,
-                fallback_index,
-            },
-            outcome,
-        })
-    }));
-
-    result.unwrap_or(None)
+    Some(TagReadResult {
+        song: SongRecord {
+            path: path.to_path_buf(),
+            title,
+            artist,
+            album,
+            duration_secs,
+            has_real_cover: false,
+            cover_cache_key: String::new(),
+            fallback_index,
+        },
+        outcome,
+    })
 }
 
 #[cfg(test)]
@@ -396,13 +387,12 @@ fn group_albums(songs: &[SongRecord]) -> Vec<AlbumGroup> {
                 "Various Artists".to_owned()
             };
             let fallback_index = fallback_index_for_album(&title, &artist);
-            let cover_cache_key = cover_cache_key(&title, &artist);
             AlbumGroup {
                 title,
                 artist,
                 song_indices,
                 has_real_cover: false,
-                cover_cache_key,
+                cover_cache_key: String::new(),
                 fallback_index,
             }
         })
@@ -678,5 +668,35 @@ mod tests {
         assert_eq!(compute_grid_columns(760.0), 3);
         assert_eq!(compute_grid_columns(1024.0), 4);
         assert_eq!(compute_grid_columns(1400.0), 5);
+    }
+
+    #[test]
+    fn two_unknown_album_songs_get_distinct_cover_keys() {
+        let dir = TempDir::new("unknown_album_covers");
+        let cache = TempDir::new("unknown_album_cache");
+        let dir_a = dir.path.join("FolderA");
+        let dir_b = dir.path.join("FolderB");
+        fs::create_dir_all(&dir_a).unwrap();
+        fs::create_dir_all(&dir_b).unwrap();
+
+        fs::write(dir_a.join("first.wav"), build_wav(None)).unwrap();
+        fs::write(dir_b.join("second.wav"), build_wav(None)).unwrap();
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255]))
+            .save(dir_a.join("cover.png"))
+            .unwrap();
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([0, 0, 255, 255]))
+            .save(dir_b.join("cover.png"))
+            .unwrap();
+
+        let lib = Library::scan_with_covers(&dir.path, Some(&cache.path));
+        assert_eq!(lib.songs.len(), 2);
+        assert_eq!(lib.songs[0].album, "Unknown Album");
+        assert_eq!(lib.songs[1].album, "Unknown Album");
+        assert!(lib.songs[0].has_real_cover);
+        assert!(lib.songs[1].has_real_cover);
+        assert_ne!(
+            lib.songs[0].cover_cache_key, lib.songs[1].cover_cache_key,
+            "two Unknown Album songs with different covers must not share a cache key"
+        );
     }
 }

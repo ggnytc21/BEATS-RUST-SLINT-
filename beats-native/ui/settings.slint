@@ -4,8 +4,9 @@ import { SidebarLogo } from "logo.slint";
 import {
     IconFolder, IconRefresh, IconCheck, IconTypeT,
     IconCopyCheck, IconSearch, IconMoon, IconSun,
-    IconInfo, IconChevronDown,
+    IconInfo, IconChevronDown, IconTrash,
 } from "icons.slint";
+import { AtmosphereEffect, AtmosphereSettings } from "beats_atmosphere.slint";
 
 export struct SongLyricItem {
     title: string,
@@ -382,6 +383,7 @@ export component SettingsView inherits Rectangle {
     callback change-lyrics-folder();
     callback rescan-lyrics-folder();
     callback find-duplicates();
+    callback request-keep-best();
     callback lyrics-font-style-changed(int);
     callback lyrics-font-percent-changed(int);
     callback match-album-art-changed(bool);
@@ -389,6 +391,7 @@ export component SettingsView inherits Rectangle {
     callback now-playing-bg-changed(int);
     callback theme-style-changed(int);
     callback settings-spacing-changed(int);
+    callback atmosphere-changed(AtmosphereSettings);
 
     // Offline library folder state (persisted in state.json).
     in property <string> music-folder: "";
@@ -430,9 +433,15 @@ export component SettingsView inherits Rectangle {
     in-out property <int> selected-swatch: 0;
     in-out property <int> now-playing-bg: 0; // 0 = Blur cover, 1 = Colour gradient
     in-out property <int> settings-spacing: 24; // 8..=64 px between settings sections
+    in-out property <AtmosphereSettings> atmosphere: {
+        effect: AtmosphereEffect.none,
+        zoom-enabled: true,
+        intensity: 0.75,
+    };
 
     property <float> font-slider-ratio: max(0.0, min(1.0, (root.lyrics-font-percent - 80.0) / 320.0));
     property <float> spacing-slider-ratio: max(0.0, min(1.0, (root.settings-spacing - 8.0) / 56.0));
+    property <float> atmosphere-slider-ratio: max(0.0, min(1.0, (root.atmosphere.intensity - 0.2) / 1.3));
     property <string> preview-font-family:
         root.lyrics-font-style == 1 ? "Arial"
         : root.lyrics-font-style == 3 ? "Trebuchet MS"
@@ -1347,14 +1356,55 @@ export component SettingsView inherits Rectangle {
 
                         VerticalLayout {
                             alignment: center;
-                            AccentPillButton {
-                                label: "Find Duplicates";
-                                clicked => { root.find-duplicates(); }
-                                IconSearch {
-                                    glass: false;
-                                    width: 14px;
-                                    height: 14px;
-                                    icon-color: Theme.accent-on;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: end;
+
+                                if root.duplicate-extra-count > 0 : Rectangle {
+                                    height: 36px;
+                                    width: keep-best-row.preferred-width;
+                                    border-radius: 18px;
+                                    background: keep-best-touch.has-hover ? Theme.danger-hover : Theme.danger-bg;
+
+                                    keep-best-touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.request-keep-best(); }
+                                    }
+
+                                    keep-best-row := HorizontalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 16px;
+                                        spacing: 6px;
+                                        alignment: center;
+
+                                        VerticalLayout {
+                                            alignment: center;
+                                            IconTrash {
+                                                width: 14px;
+                                                height: 14px;
+                                                icon-color: Theme.danger-text;
+                                            }
+                                        }
+
+                                        Text {
+                                            text: "Keep Best Ones";
+                                            font-size: 12.5px;
+                                            font-weight: 700;
+                                            color: Theme.danger-text;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                AccentPillButton {
+                                    label: "Find Duplicates";
+                                    clicked => { root.find-duplicates(); }
+                                    IconSearch {
+                                        glass: false;
+                                        width: 14px;
+                                        height: 14px;
+                                        icon-color: Theme.accent-on;
+                                    }
                                 }
                             }
                         }
@@ -2130,6 +2180,170 @@ export component SettingsView inherits Rectangle {
                                 color: Theme.text-muted;
                                 vertical-alignment: center;
                             }
+                        }
+                    }
+                }
+            }
+
+            SettingsCard {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 14px;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        spacing: 12px;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 3px;
+
+                            Text {
+                                text: "Background Effect";
+                                font-size: 14px;
+                                font-weight: 700;
+                                color: Theme.text-primary;
+                            }
+
+                            Text {
+                                text: "Add subtle animated atmosphere and gentle background zoom behind synced lyrics.";
+                                font-size: 12px;
+                                color: Theme.text-secondary;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            SizePresetPill {
+                                label: root.atmosphere.zoom-enabled ? "Zoom: On" : "Zoom: Off";
+                                active: root.atmosphere.zoom-enabled;
+                                clicked => {
+                                    root.atmosphere = {
+                                        effect: root.atmosphere.effect,
+                                        zoom-enabled: !root.atmosphere.zoom-enabled,
+                                        intensity: root.atmosphere.intensity,
+                                    };
+                                    root.atmosphere-changed(root.atmosphere);
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+
+                        SizePresetPill {
+                            label: "None";
+                            active: root.atmosphere.effect == AtmosphereEffect.none;
+                            clicked => {
+                                root.atmosphere = { effect: AtmosphereEffect.none, zoom-enabled: root.atmosphere.zoom-enabled, intensity: root.atmosphere.intensity };
+                                root.atmosphere-changed(root.atmosphere);
+                            }
+                        }
+                        SizePresetPill {
+                            label: "Smoke";
+                            active: root.atmosphere.effect == AtmosphereEffect.smoke;
+                            clicked => {
+                                root.atmosphere = { effect: AtmosphereEffect.smoke, zoom-enabled: root.atmosphere.zoom-enabled, intensity: root.atmosphere.intensity };
+                                root.atmosphere-changed(root.atmosphere);
+                            }
+                        }
+                        SizePresetPill {
+                            label: "Snowfall";
+                            active: root.atmosphere.effect == AtmosphereEffect.snowfall;
+                            clicked => {
+                                root.atmosphere = { effect: AtmosphereEffect.snowfall, zoom-enabled: root.atmosphere.zoom-enabled, intensity: root.atmosphere.intensity };
+                                root.atmosphere-changed(root.atmosphere);
+                            }
+                        }
+                        SizePresetPill {
+                            label: "Fireflies";
+                            active: root.atmosphere.effect == AtmosphereEffect.fireflies;
+                            clicked => {
+                                root.atmosphere = { effect: AtmosphereEffect.fireflies, zoom-enabled: root.atmosphere.zoom-enabled, intensity: root.atmosphere.intensity };
+                                root.atmosphere-changed(root.atmosphere);
+                            }
+                        }
+                        SizePresetPill {
+                            label: "Starfield";
+                            active: root.atmosphere.effect == AtmosphereEffect.starfield;
+                            clicked => {
+                                root.atmosphere = { effect: AtmosphereEffect.starfield, zoom-enabled: root.atmosphere.zoom-enabled, intensity: root.atmosphere.intensity };
+                                root.atmosphere-changed(root.atmosphere);
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 12px;
+
+                        Text {
+                            text: "Intensity";
+                            font-size: 12px;
+                            font-weight: 600;
+                            color: Theme.text-secondary;
+                            vertical-alignment: center;
+                        }
+
+                        atmo-slider := Rectangle {
+                            horizontal-stretch: 1;
+                            height: 22px;
+                            background: transparent;
+
+                            Rectangle {
+                                x: 0px;
+                                y: (parent.height - 4px) / 2;
+                                width: parent.width;
+                                height: 4px;
+                                border-radius: 2px;
+                                background: Theme.slider-track;
+                            }
+
+                            Rectangle {
+                                x: 0px;
+                                y: (parent.height - 4px) / 2;
+                                width: parent.width * root.atmosphere-slider-ratio;
+                                height: 4px;
+                                border-radius: 2px;
+                                background: Theme.accent;
+                            }
+
+                            Rectangle {
+                                x: (parent.width - 12px) * root.atmosphere-slider-ratio;
+                                y: (parent.height - 12px) / 2;
+                                width: 12px;
+                                height: 12px;
+                                border-radius: 6px;
+                                background: Theme.vol-thumb;
+                            }
+
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                pointer-event(ev) => {
+                                    if (parent.width > 0px && (ev.kind == PointerEventKind.down || ev.kind == PointerEventKind.up || (self.pressed && ev.kind == PointerEventKind.move))) {
+                                        root.atmosphere = {
+                                            effect: root.atmosphere.effect,
+                                            zoom-enabled: root.atmosphere.zoom-enabled,
+                                            intensity: max(0.2, min(1.5, 0.2 + max(0.0, min(1.0, self.mouse-x / parent.width)) * 1.3)),
+                                        };
+                                        if (ev.kind == PointerEventKind.down || ev.kind == PointerEventKind.up) {
+                                            root.atmosphere-changed(root.atmosphere);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: "\{round(root.atmosphere.intensity * 100)}%";
+                            font-size: 11px;
+                            font-weight: 700;
+                            color: Theme.text-muted;
+                            vertical-alignment: center;
+                            width: 38px;
+                            horizontal-alignment: right;
                         }
                     }
                 }

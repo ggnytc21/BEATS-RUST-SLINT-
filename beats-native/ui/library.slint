@@ -11,6 +11,7 @@ export struct SongRowItem {
     album: string,
     duration: string,
     is-favourite: bool,
+    has-lyrics: bool,
     cover: image,
     has-real-cover: bool,
 }
@@ -139,13 +140,13 @@ component BackPillButton inherits Rectangle {
 }
 
 // Fixed, identically computed column geometry shared by header and every row:
-//   left pad: 16px, right pad: 16px, action area (heart + playlist): 64px,
-//   4 gaps (3*12px + 8px): 44px => fixed overhead 140px
+//   left pad: 16px, right pad: 16px, LRC badge: 42px, action area (heart + playlist): 64px,
+//   5 gaps (4*12px + 8px): 56px => fixed overhead 188px
 //   Time: 52px, Artist: 23% of text-w, Album: 23% of text-w, Title: remaining (~54% - 52px)
 component SongListHeader inherits Rectangle {
     in property <length> row-width: self.width;
 
-    property <length> text-w: max(200px, root.row-width - 140px);
+    property <length> text-w: max(200px, root.row-width - 188px);
     property <length> time-w: 52px;
     property <length> artist-w: text-w * 0.23;
     property <length> album-w: text-w * 0.23;
@@ -228,6 +229,24 @@ component SongListHeader inherits Rectangle {
     }
 
     Rectangle {
+        x: parent.width - 122px;
+        y: 0px;
+        width: 42px;
+        height: parent.height;
+        clip: true;
+        Text {
+            width: parent.width;
+            height: parent.height;
+            text: "LRC";
+            font-size: Theme.text-caption;
+            font-weight: 700;
+            color: Theme.text-muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    Rectangle {
         x: 0px;
         y: parent.height - 1px;
         width: parent.width;
@@ -245,7 +264,7 @@ component SongRow inherits Rectangle {
     callback add-to-playlist();
     callback remove-clicked();
 
-    property <length> text-w: max(200px, self.width - 140px);
+    property <length> text-w: max(200px, self.width - 188px);
     property <length> time-w: 52px;
     property <length> artist-w: text-w * 0.23;
     property <length> album-w: text-w * 0.23;
@@ -330,6 +349,32 @@ component SongRow inherits Rectangle {
             horizontal-alignment: right;
             vertical-alignment: center;
             overflow: elide;
+        }
+    }
+
+    // LRC lyrics badge (glows in Theme.accent when matching .lrc exists)
+    Rectangle {
+        x: parent.width - 122px;
+        y: (parent.height - 22px) / 2;
+        width: 42px;
+        height: 22px;
+        border-radius: 6px;
+        background: root.item.has-lyrics ? Theme.accent-soft : transparent;
+        border-width: 1px;
+        border-color: root.item.has-lyrics ? Theme.accent.with-alpha(0.78) : Theme.border-subtle;
+        drop-shadow-color: root.item.has-lyrics ? Theme.accent.with-alpha(0.85) : transparent;
+        drop-shadow-blur: root.item.has-lyrics ? 10px : 0px;
+
+        Text {
+            width: parent.width;
+            height: parent.height;
+            text: "LRC";
+            font-size: 9.5px;
+            font-weight: 800;
+            letter-spacing: 0.6px;
+            color: root.item.has-lyrics ? Theme.accent : Theme.text-muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
         }
     }
 
@@ -527,6 +572,34 @@ component UniformSongCard inherits Rectangle {
             : root.song.artist;
     }
 
+    // Corner LRC indicator on grid cards (glows in Theme.accent when lyrics exist)
+    Rectangle {
+        x: max(12px, parent.width - 58px);
+        y: 18px;
+        width: 40px;
+        height: 20px;
+        border-radius: 6px;
+        background: root.song.has-lyrics
+            ? Theme.bg-card.with-alpha(0.88).mix(Theme.accent, 0.72)
+            : Theme.bg-card.with-alpha(0.72);
+        border-width: 1px;
+        border-color: root.song.has-lyrics ? Theme.accent : Theme.border-subtle;
+        drop-shadow-color: root.song.has-lyrics ? Theme.accent.with-alpha(0.85) : transparent;
+        drop-shadow-blur: root.song.has-lyrics ? 10px : 0px;
+
+        Text {
+            width: parent.width;
+            height: parent.height;
+            text: "LRC";
+            font-size: 9px;
+            font-weight: 800;
+            letter-spacing: 0.6px;
+            color: root.song.has-lyrics ? Theme.accent : Theme.text-muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
     Rectangle {
         x: 12px;
         y: max(40px, parent.width - 24px) + 20px;
@@ -565,10 +638,13 @@ export component SongsView inherits Rectangle {
     in property <[SongRowItem]> songs;
     in property <[SongGridRowFive]> grid-rows;
     in-out property <bool> grid-mode: false;
+    in-out property <int> filter-mode: 0; // 0 = All, 1 = Has Lyrics, 2 = No Lyrics
+    in property <int> total-song-count: 0;
     in property <int> grid-cols: 4;
     callback play-song(int);
     callback toggle-favourite(int);
     callback add-to-playlist(int);
+    callback filter-changed(int);
     callback grid-cols-request(int);
 
     property <int> col-count: max(2, min(5, root.grid-cols));
@@ -599,18 +675,133 @@ export component SongsView inherits Rectangle {
                 }
 
                 Text {
-                    text: root.songs.length == 1 ? "1 song" : "\{root.songs.length} songs";
+                    text: root.filter-mode == 0
+                        ? (root.songs.length == 1 ? "1 song" : "\{root.songs.length} songs")
+                        : "\{root.songs.length} of \{root.total-song-count} songs";
                     font-size: Theme.text-body;
                     color: Theme.text-secondary;
                 }
             }
 
-            VerticalLayout {
-                alignment: center;
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: end;
 
-                Rectangle {
-                    height: 38px;
-                    width: toggle-row.preferred-width;
+                // Lyrics filter: All | Has Lyrics | No Lyrics
+                VerticalLayout {
+                    alignment: center;
+
+                    Rectangle {
+                        height: 38px;
+                        width: filter-row.preferred-width;
+                        border-radius: 19px;
+                        background: @linear-gradient(180deg, Theme.glass-seg-track-top 0%, Theme.glass-seg-track-bottom 100%);
+                        border-width: 1px;
+                        border-color: Theme.glass-seg-border;
+
+                        filter-row := HorizontalLayout {
+                            padding: 3px;
+                            spacing: 3px;
+
+                            Rectangle {
+                                height: 32px;
+                                width: all-lbl.preferred-width + 24px;
+                                border-radius: 16px;
+                                background: root.filter-mode == 0
+                                    ? @linear-gradient(180deg, Theme.glass-seg-on-top 0%, Theme.glass-seg-on-bottom 100%)
+                                    : transparent;
+                                border-width: root.filter-mode == 0 ? 1px : 0px;
+                                border-color: Theme.glass-seg-on-border;
+
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.filter-mode = 0;
+                                        root.filter-changed(0);
+                                    }
+                                }
+
+                                all-lbl := Text {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    text: "All";
+                                    font-size: 12px;
+                                    font-weight: root.filter-mode == 0 ? 700 : 500;
+                                    color: root.filter-mode == 0 ? Theme.accent : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Rectangle {
+                                height: 32px;
+                                width: has-lrc-lbl.preferred-width + 24px;
+                                border-radius: 16px;
+                                background: root.filter-mode == 1
+                                    ? @linear-gradient(180deg, Theme.glass-seg-on-top 0%, Theme.glass-seg-on-bottom 100%)
+                                    : transparent;
+                                border-width: root.filter-mode == 1 ? 1px : 0px;
+                                border-color: Theme.glass-seg-on-border;
+
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.filter-mode = 1;
+                                        root.filter-changed(1);
+                                    }
+                                }
+
+                                has-lrc-lbl := Text {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    text: "Has Lyrics";
+                                    font-size: 12px;
+                                    font-weight: root.filter-mode == 1 ? 700 : 500;
+                                    color: root.filter-mode == 1 ? Theme.accent : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Rectangle {
+                                height: 32px;
+                                width: no-lrc-lbl.preferred-width + 24px;
+                                border-radius: 16px;
+                                background: root.filter-mode == 2
+                                    ? @linear-gradient(180deg, Theme.glass-seg-on-top 0%, Theme.glass-seg-on-bottom 100%)
+                                    : transparent;
+                                border-width: root.filter-mode == 2 ? 1px : 0px;
+                                border-color: Theme.glass-seg-on-border;
+
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.filter-mode = 2;
+                                        root.filter-changed(2);
+                                    }
+                                }
+
+                                no-lrc-lbl := Text {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    text: "No Lyrics";
+                                    font-size: 12px;
+                                    font-weight: root.filter-mode == 2 ? 700 : 500;
+                                    color: root.filter-mode == 2 ? Theme.accent : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+
+                    Rectangle {
+                        height: 38px;
+                        width: toggle-row.preferred-width;
                     border-radius: 19px;
                     background: @linear-gradient(180deg, Theme.glass-seg-track-top 0%, Theme.glass-seg-track-bottom 100%);
                     border-width: 1px;
@@ -721,6 +912,7 @@ export component SongsView inherits Rectangle {
                 }
             }
         }
+        }
 
         if root.songs.length == 0 : Rectangle {
             height: 110px;
@@ -732,7 +924,11 @@ export component SongsView inherits Rectangle {
             Text {
                 width: parent.width;
                 height: parent.height;
-                text: "No songs found yet. Choose a Music Folder in Settings.";
+                text: root.total-song-count == 0
+                    ? "No songs found yet. Choose a Music Folder in Settings."
+                    : (root.filter-mode == 1
+                        ? "No songs with synced lyrics yet."
+                        : "Every song already has synced lyrics!");
                 font-size: Theme.text-body;
                 color: Theme.text-muted;
                 horizontal-alignment: center;

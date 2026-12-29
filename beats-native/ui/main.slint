@@ -15,11 +15,13 @@ import {
     NowPlayingView, LyricsEditorModal, ImportSongPickerModal,
     LyricLineItem, LyricPickerSong,
 } from "now_playing.slint";
+import { AtmosphereEffect, AtmosphereSettings } from "beats_atmosphere.slint";
 
 export {
     Theme, TrackCardData, AlbumCardData, DuplicateRowItem, SongLyricItem,
     SongRowItem, AlbumGridItem, AlbumRowFive, SongGridRowFive,
     ArtistRowItem, PlaylistSummaryItem, LyricLineItem, LyricPickerSong,
+    AtmosphereEffect, AtmosphereSettings,
 }
 
 export component BeatsWindow inherits Window {
@@ -51,6 +53,7 @@ export component BeatsWindow inherits Window {
     in property <int> album-count: 0;
     in-out property <int> grid-cols: 4;
     in-out property <bool> songs-grid-mode: false;
+    in-out property <int> songs-filter: 0; // 0 = All, 1 = Has Lyrics, 2 = No Lyrics
     in property <[TrackCardData]> recently-played-cards;
     in property <[TrackCardData]> favourite-cards;
     in property <[AlbumCardData]> albums;
@@ -121,11 +124,17 @@ export component BeatsWindow inherits Window {
     in-out property <int> lyrics-font-style: 0;
     in-out property <int> lyrics-font-percent: 145;
     in-out property <int> settings-spacing: 24;
+    in-out property <AtmosphereSettings> atmosphere: {
+        effect: AtmosphereEffect.none,
+        zoom-enabled: true,
+        intensity: 0.75,
+    };
     in-out property <bool> duplicates-scanned: false;
     in-out property <int> duplicate-group-count: 0;
     in-out property <int> duplicate-extra-count: 0;
     in-out property <string> duplicate-status-message: "";
     in-out property <[DuplicateRowItem]> duplicate-rows;
+    in-out property <bool> delete-dupes-modal-open: false;
 
     // Library & collection models
     in-out property <[SongRowItem]> songs-rows;
@@ -159,6 +168,8 @@ export component BeatsWindow inherits Window {
     callback change-lyrics-folder();
     callback rescan-lyrics-folder();
     callback find-duplicates();
+    callback confirm-keep-best();
+    callback songs-filter-changed(int);
     callback lyrics-font-style-changed(int);
     callback lyrics-font-percent-changed(int);
     callback match-album-art-changed(bool);
@@ -166,6 +177,7 @@ export component BeatsWindow inherits Window {
     callback now-playing-bg-changed(int);
     callback theme-style-changed(int);
     callback settings-spacing-changed(int);
+    callback atmosphere-changed(AtmosphereSettings);
     callback play-library();
     callback play-track(int);
     callback open-album(int);
@@ -246,6 +258,7 @@ export component BeatsWindow inherits Window {
                     lyrics-font-style: root.lyrics-font-style;
                     lyrics-font-percent: root.lyrics-font-percent;
                     lyrics-layout: root.lyrics-layout;
+                    atmosphere: root.atmosphere;
                     show-external-toast: root.show-external-toast;
                     back-home => { root.active-nav = "home"; }
                     toggle-theme => {
@@ -284,10 +297,13 @@ export component BeatsWindow inherits Window {
                     songs: root.songs-rows;
                     grid-rows: root.songs-grid-rows;
                     grid-mode <=> root.songs-grid-mode;
+                    filter-mode <=> root.songs-filter;
+                    total-song-count: root.song-count;
                     grid-cols: root.grid-cols;
                     play-song(idx) => { root.play-track(idx); }
                     toggle-favourite(idx) => { root.toggle-song-favourite(idx); }
                     add-to-playlist(idx) => { root.request-add-to-playlist(idx); }
+                    filter-changed(mode) => { root.songs-filter-changed(mode); }
                 }
 
                 if root.active-nav == "albums" : AlbumsView {
@@ -408,6 +424,7 @@ export component BeatsWindow inherits Window {
                     selected-swatch <=> root.selected-swatch;
                     now-playing-bg <=> root.now-playing-bg;
                     settings-spacing <=> root.settings-spacing;
+                    atmosphere <=> root.atmosphere;
                     view-animation => { root.show-about = true; }
                     toggle-theme => {
                         Palette.color-scheme = Theme.dark-mode ? ColorScheme.dark : ColorScheme.light;
@@ -418,6 +435,7 @@ export component BeatsWindow inherits Window {
                     change-lyrics-folder => { root.change-lyrics-folder(); }
                     rescan-lyrics-folder => { root.rescan-lyrics-folder(); }
                     find-duplicates => { root.find-duplicates(); }
+                    request-keep-best => { root.delete-dupes-modal-open = true; }
                     lyrics-font-style-changed(style) => { root.lyrics-font-style-changed(style); }
                     lyrics-font-percent-changed(pct) => { root.lyrics-font-percent-changed(pct); }
                     match-album-art-changed(enabled) => {
@@ -436,6 +454,7 @@ export component BeatsWindow inherits Window {
                         root.theme-style-changed(style);
                     }
                     settings-spacing-changed(px) => { root.settings-spacing-changed(px); }
+                    atmosphere-changed(cfg) => { root.atmosphere-changed(cfg); }
                 }
 
                 // Non-blocking error/status notice above the bottom player bar
@@ -557,6 +576,105 @@ export component BeatsWindow inherits Window {
         playlists: root.playlists;
         pick-playlist(id) => { root.pick-playlist-for-song(id); }
         cancel => { root.playlist-picker-open = false; }
+    }
+
+    // Confirm deleting lower-quality duplicate copies modal
+    if root.delete-dupes-modal-open : Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: Theme.modal-backdrop;
+
+        TouchArea {
+            clicked => { root.delete-dupes-modal-open = false; }
+        }
+
+        Rectangle {
+            width: 440px;
+            height: confirm-box.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.radius-card;
+            background: Theme.bg-card;
+            border-width: 1px;
+            border-color: Theme.border-control;
+
+            TouchArea {}
+
+            confirm-box := VerticalLayout {
+                padding: 24px;
+                spacing: 16px;
+
+                Text {
+                    text: "Keep Best Copies?";
+                    font-size: 18px;
+                    font-weight: 800;
+                    color: Theme.text-primary;
+                }
+
+                Text {
+                    text: "This will permanently delete \{root.duplicate-extra-count} extra duplicate file(s) from your disk. The largest file in each duplicate group will always be kept.";
+                    font-size: 13px;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+
+                    Rectangle {
+                        height: 36px;
+                        width: cancel-lbl.preferred-width + 30px;
+                        border-radius: 18px;
+                        background: cancel-touch.has-hover ? Theme.bg-surface-hover : Theme.bg-surface;
+                        border-width: 1px;
+                        border-color: Theme.border-control;
+
+                        cancel-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.delete-dupes-modal-open = false; }
+                        }
+
+                        cancel-lbl := Text {
+                            width: parent.width;
+                            height: parent.height;
+                            text: "Cancel";
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            color: Theme.text-primary;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Rectangle {
+                        height: 36px;
+                        width: del-lbl.preferred-width + 30px;
+                        border-radius: 18px;
+                        background: del-touch.has-hover ? Theme.danger-hover : Theme.danger-bg;
+
+                        del-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.delete-dupes-modal-open = false;
+                                root.confirm-keep-best();
+                            }
+                        }
+
+                        del-lbl := Text {
+                            width: parent.width;
+                            height: parent.height;
+                            text: "Delete Extra Copies";
+                            font-size: 12.5px;
+                            font-weight: 700;
+                            color: Theme.danger-text;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // Full-screen About showcase overlay

@@ -6,14 +6,16 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::hash::{Hash, Hasher};
 use std::io::BufWriter;
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use image::imageops::FilterType;
 use image::{ImageFormat, RgbaImage};
 use lofty::file::TaggedFileExt;
-use lofty::picture::PictureType;
+use lofty::picture::{Picture, PictureType};
 use lofty::probe::Probe;
+
+pub const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "bmp", "gif"];
 
 pub const THUMB_SIZE: u32 = 256;
 pub const BLUR_BG_SIZE: u32 = 128;
@@ -54,6 +56,142 @@ pub enum CoverExtractStatus {
     AlreadyCached,
     NoPicture,
     Error,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedCover {
+    pub has_real_cover: bool,
+    pub cache_key: String,
+    pub status: CoverExtractStatus,
+}
+
+#[derive(Debug, Clone)]
+struct DirImageEntry {
+    path: PathBuf,
+    stem_lower: String,
+    size: u64,
+    mtime_secs: u64,
+}
+
+/// Per-scan directory image listing cache so each folder is read at most once.
+#[derive(Default)]
+pub struct DirImageCache {
+    dirs: HashMap<PathBuf, Vec<DirImageEntry>>,
+}
+
+impl DirImageCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn entries_for(&mut self, dir: &Path) -> &[DirImageEntry] {
+        let key = dir.to_path_buf();
+        if !self.dirs.contains_key(&key) {
+            let mut list = Vec::new();
+            if let Ok(read_dir) = fs::read_dir(dir) {
+                for entry in read_dir.flatten() {
+                    let Ok(ft) = entry.file_type() else {
+                        continue;
+                    };
+                    if !ft.is_file() {
+                        continue;
+                    }
+                    let path = entry.path();
+                    if !is_supported_image(&path) {
+                        continue;
+                    }
+                    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                        continue;
+                    };
+                    let meta = entry.metadata().ok();
+                    let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+                    let mtime_secs = meta
+                        .as_ref()
+                        .and_then(|m| m.modified().ok())
+                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    list.push(DirImageEntry {
+                        path,
+                        stem_lower: stem.to_lowercase(),
+                        size,
+                        mtime_secs,
+                    });
+                }
+            }
+            // Deterministic order: largest first, then path.
+            list.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.path.cmp(&b.path)));
+            self.dirs.insert(key.clone(), list);
+        }
+        self.dirs.get(&key).map(|v| v.as_slice()).unwrap_or(&[])
+    }
+}
+
+fn is_supported_image(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            IMAGE_EXTENSIONS
+                .iter()
+                .any(|supported| ext.eq_ignore_ascii_case(supported))
+        })
+}
+
+fn named_cover_rank(stem_lower: &str) -> Option<u8> {
+    match stem_lower {
+        "cover" => Some(0),
+        "folder" => Some(1),
+        "front" => Some(2),
+        "album" => Some(3),
+        _ if stem_lower.starts_with("albumart") => Some(4),
+        _ => None,
+    }
+}
+
+fn hash_bytes_key(bytes: &[u8]) -> String {
+    let mut hasher = DefaultHasher::new();
+    "emb".hash(&mut hasher);
+    bytes.hash(&mut hasher);
+    format!("emb_{:016x}", hasher.finish())
+}
+
+fn hash_image_file_key(path: &Path, size: u64, mtime_secs: u64) -> String {
+    let mut hasher = DefaultHasher::new();
+    "img".hash(&mut hasher);
+    path.to_string_lossy().to_lowercase().hash(&mut hasher);
+    size.hash(&mut hasher);
+    mtime_secs.hash(&mut hasher);
+    format!("img_{:016x}", hasher.finish())
+}
+
+/// Orders picture candidates for decoding:
+/// prefers `CoverFront`, then any other picture type, skipping `Icon` and `OtherIcon`.
+pub fn order_picture_candidates<'a>(pictures: &[(&'a PictureType, &'a [u8])]) -> Vec<&'a [u8]> {
+    let mut front = Vec::new();
+    let mut others = Vec::new();
+    for (pic_type, data) in pictures {
+        match **pic_type {
+            PictureType::Icon | PictureType::OtherIcon => continue,
+            PictureType::CoverFront => front.push(*data),
+            _ => others.push(*data),
+        }
+    }
+    front.extend(others);
+    front
+}
+
+fn order_lofty_pictures<'a>(pics: impl Iterator<Item = &'a Picture>) -> Vec<&'a [u8]> {
+    let mut front = Vec::new();
+    let mut others = Vec::new();
+    for pic in pics {
+        match pic.pic_type() {
+            PictureType::Icon | PictureType::OtherIcon => continue,
+            PictureType::CoverFront => front.push(pic.data()),
+            _ => others.push(pic.data()),
+        }
+    }
+    front.extend(others);
+    front
 }
 
 /// Decoded 256x256 RGBA thumbnails and precomputed 128x128 blurred backgrounds
@@ -137,9 +275,9 @@ pub fn cover_cache_key(album: &str, artist: &str) -> String {
     format!("{:016x}", hasher.finish())
 }
 
-/// Returns `%APPDATA%\com.beats.player\covers` on Windows (platform config dir elsewhere).
+/// Returns `%APPDATA%\com.beats.player\covers-v2` on Windows (platform config dir elsewhere).
 pub fn default_cache_dir() -> Option<PathBuf> {
-    dirs::config_dir().map(|base| base.join("com.beats.player").join("covers"))
+    dirs::config_dir().map(|base| base.join("com.beats.player").join("covers-v2"))
 }
 
 pub fn cache_png_path(cache_dir: &Path, key: &str) -> PathBuf {
@@ -213,9 +351,231 @@ pub fn load_blurred_bg_rgba(cache_dir: &Path, key: &str) -> Option<(Vec<u8>, u32
     Some((img.into_raw(), w, h))
 }
 
-/// Extracts the first `CoverFront` picture (falling back to no cover if none exists) from
-/// `audio_path`, resizes to a 256x256 square PNG, and caches it atomically in `cache_dir`.
-/// Never keeps base64 or full-size image bytes around.
+fn write_png_atomic(cache_dir: &Path, filename: &str, rgba: &RgbaImage) -> bool {
+    if fs::create_dir_all(cache_dir).is_err() {
+        return false;
+    }
+    let dest = cache_dir.join(filename);
+    let tmp = cache_dir.join(format!("{filename}.tmp"));
+    let write_ok = File::create(&tmp).ok().and_then(|file| {
+        let mut writer = BufWriter::new(file);
+        rgba.write_to(&mut writer, ImageFormat::Png).ok()
+    });
+    if write_ok.is_none() {
+        let _ = fs::remove_file(&tmp);
+        return false;
+    }
+    if fs::rename(&tmp, &dest).is_err() {
+        if dest.exists() {
+            if let Ok(meta) = fs::metadata(&dest) {
+                let mut perms = meta.permissions();
+                if perms.readonly() {
+                    perms.set_readonly(false);
+                    let _ = fs::set_permissions(&dest, perms);
+                }
+            }
+            if fs::remove_file(&dest).is_ok() && fs::rename(&tmp, &dest).is_ok() {
+                return true;
+            }
+        }
+        let _ = fs::remove_file(&tmp);
+        return false;
+    }
+    true
+}
+
+fn cache_decoded_bytes(cache_dir: &Path, key: &str, raw_bytes: &[u8]) -> Option<CoverExtractStatus> {
+    let dest = cache_png_path(cache_dir, key);
+    if dest.is_file() {
+        return Some(CoverExtractStatus::AlreadyCached);
+    }
+    let decoded = image::load_from_memory(raw_bytes).ok()?;
+    let thumb = decoded
+        .resize_to_fill(THUMB_SIZE, THUMB_SIZE, FilterType::Triangle)
+        .to_rgba8();
+    if write_png_atomic(cache_dir, &format!("{key}.png"), &thumb) {
+        Some(CoverExtractStatus::Extracted)
+    } else {
+        None
+    }
+}
+
+fn cache_image_entry(cache_dir: &Path, entry: &DirImageEntry) -> Option<ResolvedCover> {
+    let key = hash_image_file_key(&entry.path, entry.size, entry.mtime_secs);
+    let dest = cache_png_path(cache_dir, &key);
+    if dest.is_file() {
+        return Some(ResolvedCover {
+            has_real_cover: true,
+            cache_key: key,
+            status: CoverExtractStatus::AlreadyCached,
+        });
+    }
+    let bytes = fs::read(&entry.path).ok()?;
+    let status = cache_decoded_bytes(cache_dir, &key, &bytes)?;
+    Some(ResolvedCover {
+        has_real_cover: true,
+        cache_key: key,
+        status,
+    })
+}
+
+fn is_same_dir(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
+    }
+}
+
+fn is_within_root(dir: &Path, root: &Path) -> bool {
+    if dir.starts_with(root) {
+        return true;
+    }
+    match (fs::canonicalize(dir), fs::canonicalize(root)) {
+        (Ok(cd), Ok(cr)) => cd.starts_with(cr),
+        _ => false,
+    }
+}
+
+/// Resolves and caches a song's album art following the v8.1.0 resolution order:
+/// (a) embedded picture (`CoverFront` preferred, else any other picture except `Icon`/`OtherIcon`)
+/// (b) same-folder image with the same file stem as the song
+/// (c) same-folder named cover (`cover`, `folder`, `front`, `album`, `albumart*`), then any image (largest first)
+/// (d) parent folders, nearest first, stopping at `music_root` (in `music_root` itself, named files only!)
+/// (e) returns `has_real_cover: false` so the caller uses the 7 fallback covers.
+///
+/// For files outside the library pass `music_root = None`, which applies (a), (b), (c) only.
+/// All errors are handled via `Result`/`Option` (safe under `panic = "abort"`).
+pub fn resolve_and_cache_song_cover(
+    audio_path: &Path,
+    music_root: Option<&Path>,
+    cache_dir: &Path,
+    dir_cache: &mut DirImageCache,
+) -> ResolvedCover {
+    let mut saw_error = false;
+
+    // (a) Embedded picture from audio tags.
+    match Probe::open(audio_path).and_then(|p| p.read()) {
+        Ok(tagged) => {
+            let candidates = order_lofty_pictures(tagged.tags().iter().flat_map(|t| t.pictures()));
+            for pic_bytes in candidates {
+                let key = hash_bytes_key(pic_bytes);
+                if let Some(status) = cache_decoded_bytes(cache_dir, &key, pic_bytes) {
+                    return ResolvedCover {
+                        has_real_cover: true,
+                        cache_key: key,
+                        status,
+                    };
+                } else {
+                    saw_error = true;
+                }
+            }
+        }
+        Err(_) => {
+            saw_error = true;
+        }
+    }
+
+    let Some(song_dir) = audio_path.parent() else {
+        return ResolvedCover {
+            has_real_cover: false,
+            cache_key: String::new(),
+            status: if saw_error {
+                CoverExtractStatus::Error
+            } else {
+                CoverExtractStatus::NoPicture
+            },
+        };
+    };
+
+    // (b) Same-folder image with the same file stem as the song.
+    if let Some(song_stem) = audio_path.file_stem().and_then(|s| s.to_str()) {
+        let stem_lower = song_stem.to_lowercase();
+        let same_stem_matches: Vec<DirImageEntry> = dir_cache
+            .entries_for(song_dir)
+            .iter()
+            .filter(|e| e.stem_lower == stem_lower)
+            .cloned()
+            .collect();
+        for entry in &same_stem_matches {
+            if let Some(resolved) = cache_image_entry(cache_dir, entry) {
+                return resolved;
+            }
+            saw_error = true;
+        }
+    }
+
+    // (c) Same folder + (d) parent folders up to music_root.
+    let mut current_dir = song_dir.to_path_buf();
+    let mut at_song_dir = true;
+    loop {
+        let at_music_root = music_root.is_some_and(|root| is_same_dir(&current_dir, root));
+        if !at_song_dir {
+            let Some(root) = music_root else {
+                break;
+            };
+            if !is_within_root(&current_dir, root) {
+                break;
+            }
+        }
+
+        let entries: Vec<DirImageEntry> = dir_cache.entries_for(&current_dir).to_vec();
+
+        // Named cover files first (`cover`, `folder`, `front`, `album`, `albumart*`), largest tie-break.
+        let mut named: Vec<(u8, &DirImageEntry)> = entries
+            .iter()
+            .filter_map(|e| named_cover_rank(&e.stem_lower).map(|rank| (rank, e)))
+            .collect();
+        named.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.size.cmp(&a.1.size)));
+        for (_, entry) in named {
+            if let Some(resolved) = cache_image_entry(cache_dir, entry) {
+                return resolved;
+            }
+            saw_error = true;
+        }
+
+        // In the music root itself accept ONLY named cover files (never "any image").
+        if !at_music_root {
+            for entry in &entries {
+                if named_cover_rank(&entry.stem_lower).is_some() {
+                    continue;
+                }
+                if let Some(resolved) = cache_image_entry(cache_dir, entry) {
+                    return resolved;
+                }
+                saw_error = true;
+            }
+        }
+
+        if at_music_root || music_root.is_none() {
+            break;
+        }
+        let Some(parent) = current_dir.parent() else {
+            break;
+        };
+        if parent == current_dir {
+            break;
+        }
+        current_dir = parent.to_path_buf();
+        at_song_dir = false;
+    }
+
+    ResolvedCover {
+        has_real_cover: false,
+        cache_key: String::new(),
+        status: if saw_error {
+            CoverExtractStatus::Error
+        } else {
+            CoverExtractStatus::NoPicture
+        },
+    }
+}
+
+/// Extracts the first decodable picture (`CoverFront` preferred, else other non-icon picture)
+/// from `audio_path`, resizes to a 256x256 square PNG, and caches it atomically under `key`.
+#[cfg(test)]
 pub fn extract_and_cache_cover(
     audio_path: &Path,
     cache_dir: &Path,
@@ -226,58 +586,21 @@ pub fn extract_and_cache_cover(
         return CoverExtractStatus::AlreadyCached;
     }
 
-    let outcome = catch_unwind(AssertUnwindSafe(|| -> CoverExtractStatus {
-        let Ok(probe) = Probe::open(audio_path) else {
-            return CoverExtractStatus::Error;
-        };
-        let Ok(tagged) = probe.read() else {
-            return CoverExtractStatus::Error;
-        };
+    let Ok(tagged) = Probe::open(audio_path).and_then(|p| p.read()) else {
+        return CoverExtractStatus::Error;
+    };
 
-        let mut front_bytes: Option<&[u8]> = None;
-        for tag in tagged.tags() {
-            if let Some(pic) = tag
-                .pictures()
-                .iter()
-                .find(|p| p.pic_type() == PictureType::CoverFront)
-            {
-                front_bytes = Some(pic.data());
-                break;
-            }
+    let candidates = order_lofty_pictures(tagged.tags().iter().flat_map(|t| t.pictures()));
+    if candidates.is_empty() {
+        return CoverExtractStatus::NoPicture;
+    }
+
+    for pic_bytes in candidates {
+        if let Some(status) = cache_decoded_bytes(cache_dir, key, pic_bytes) {
+            return status;
         }
-
-        let Some(pic_bytes) = front_bytes else {
-            return CoverExtractStatus::NoPicture;
-        };
-
-        let Ok(decoded) = image::load_from_memory(pic_bytes) else {
-            return CoverExtractStatus::Error;
-        };
-        let thumb = decoded
-            .resize_to_fill(THUMB_SIZE, THUMB_SIZE, FilterType::Triangle)
-            .to_rgba8();
-
-        if fs::create_dir_all(cache_dir).is_err() {
-            return CoverExtractStatus::Error;
-        }
-        let tmp = cache_dir.join(format!("{key}.png.tmp"));
-        let write_ok = File::create(&tmp).ok().and_then(|file| {
-            let mut writer = BufWriter::new(file);
-            thumb.write_to(&mut writer, ImageFormat::Png).ok()
-        });
-        if write_ok.is_none() {
-            let _ = fs::remove_file(&tmp);
-            return CoverExtractStatus::Error;
-        }
-        if fs::rename(&tmp, &dest).is_err() {
-            let _ = fs::remove_file(&tmp);
-            return CoverExtractStatus::Error;
-        }
-
-        CoverExtractStatus::Extracted
-    }));
-
-    outcome.unwrap_or(CoverExtractStatus::Error)
+    }
+    CoverExtractStatus::Error
 }
 
 /// Loads a cached 256x256 PNG thumbnail into raw RGBA8 bytes on demand.
@@ -687,5 +1010,104 @@ mod tests {
         assert!(rgb_lightness(pal.bg_dark_end) <= 0.25);
         assert!(rgb_lightness(pal.bg_light_start) >= 0.80);
         assert!(rgb_lightness(pal.bg_light_end) >= 0.80);
+    }
+
+    fn write_tiny_png(path: &Path, r: u8, g: u8, b: u8) {
+        let img = RgbaImage::from_pixel(4, 4, image::Rgba([r, g, b, 255]));
+        img.save(path).expect("save tiny test png");
+    }
+
+    #[test]
+    fn m4a_style_other_picture_type_is_accepted_and_icons_are_skipped() {
+        let icon = b"icon-bytes".as_slice();
+        let other_icon = b"other-icon-bytes".as_slice();
+        let mp4_other = b"mp4-other-cover".as_slice();
+        let front = b"cover-front".as_slice();
+
+        let only_other = [
+            (&PictureType::Icon, icon),
+            (&PictureType::OtherIcon, other_icon),
+            (&PictureType::Other, mp4_other),
+        ];
+        assert_eq!(order_picture_candidates(&only_other), vec![mp4_other]);
+
+        let front_preferred = [
+            (&PictureType::Other, mp4_other),
+            (&PictureType::Icon, icon),
+            (&PictureType::CoverFront, front),
+        ];
+        assert_eq!(
+            order_picture_candidates(&front_preferred),
+            vec![front, mp4_other]
+        );
+    }
+
+    #[test]
+    fn resolve_cover_prefers_same_stem_image_in_same_folder() {
+        let dir = TempDir::new("same_stem");
+        let cache = TempDir::new("same_stem_cache");
+        let song = dir.path.join("MySong.mp3");
+        fs::write(&song, b"not a real mp3").unwrap();
+        write_tiny_png(&dir.path.join("cover.png"), 255, 0, 0);
+        write_tiny_png(&dir.path.join("mysong.PNG"), 0, 200, 100);
+
+        let mut dir_cache = DirImageCache::new();
+        let resolved = resolve_and_cache_song_cover(&song, Some(&dir.path), &cache.path, &mut dir_cache);
+        assert!(resolved.has_real_cover);
+        let raw = load_cached_thumbnail_rgba(&cache.path, &resolved.cache_key).expect("cached thumb");
+        // Green pixel proves same-stem image beat cover.png.
+        assert!(raw[1] > raw[0], "expected green same-stem image, got {:?}", &raw[..4]);
+    }
+
+    #[test]
+    fn resolve_cover_walks_nested_parents_and_stops_at_music_root() {
+        let outer = TempDir::new("outer");
+        let root = outer.path.join("Music");
+        let artist_dir = root.join("Artist");
+        let album_dir = artist_dir.join("Album");
+        let cd_dir = album_dir.join("CD1");
+        fs::create_dir_all(&cd_dir).unwrap();
+        let cache = TempDir::new("nested_cache");
+
+        // Random image outside music root must NEVER be picked.
+        write_tiny_png(&outer.path.join("cover.png"), 255, 0, 0);
+        // Random (non-named) image in music root must NEVER be picked.
+        write_tiny_png(&root.join("vacation.png"), 200, 200, 0);
+        // Named folder.png in artist_dir SHOULD be picked for CD1 song.
+        let song_nested = cd_dir.join("track.mp3");
+        fs::write(&song_nested, b"no tag").unwrap();
+        write_tiny_png(&artist_dir.join("folder.png"), 20, 90, 240);
+
+        let mut dir_cache = DirImageCache::new();
+        let found = resolve_and_cache_song_cover(&song_nested, Some(&root), &cache.path, &mut dir_cache);
+        assert!(found.has_real_cover);
+        let raw = load_cached_thumbnail_rgba(&cache.path, &found.cache_key).unwrap();
+        assert!(raw[2] > raw[0], "expected blue folder.png from parent");
+
+        // A song directly inside Music/ with only vacation.png (unnamed) and outer/cover.png must get fallback.
+        let loose_song = root.join("loose.mp3");
+        fs::write(&loose_song, b"no tag").unwrap();
+        let not_found = resolve_and_cache_song_cover(&loose_song, Some(&root), &cache.path, &mut dir_cache);
+        assert!(!not_found.has_real_cover);
+
+        // Adding a named cover.png inside Music/ DOES match loose.mp3.
+        write_tiny_png(&root.join("cover.png"), 10, 220, 40);
+        let mut fresh_cache = DirImageCache::new();
+        let found_root = resolve_and_cache_song_cover(&loose_song, Some(&root), &cache.path, &mut fresh_cache);
+        assert!(found_root.has_real_cover);
+    }
+
+    #[test]
+    fn corrupt_image_does_not_panic_and_falls_through() {
+        let dir = TempDir::new("corrupt_img");
+        let cache = TempDir::new("corrupt_img_cache");
+        let song = dir.path.join("broken.mp3");
+        fs::write(&song, b"corrupt audio").unwrap();
+        fs::write(dir.path.join("broken.png"), b"not a valid png").unwrap();
+        write_tiny_png(&dir.path.join("cover.png"), 30, 160, 220);
+
+        let mut dir_cache = DirImageCache::new();
+        let resolved = resolve_and_cache_song_cover(&song, Some(&dir.path), &cache.path, &mut dir_cache);
+        assert!(resolved.has_real_cover);
     }
 }
