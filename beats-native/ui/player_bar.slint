@@ -1,0 +1,400 @@
+import { Theme } from "tokens.slint";
+import { CoverFallback } from "logo.slint";
+import {
+    IconHeart, IconShuffle, IconPrev, IconPlay, IconPause,
+    IconNext, IconRepeat, IconPencil, IconLyrics, IconVolume, IconVolumeMute,
+} from "icons.slint";
+
+component IconButton inherits Rectangle {
+    in property <bool> active: false;
+    in property <length> size: 32px;
+    callback clicked();
+
+    width: size;
+    height: size;
+    border-radius: Theme.radius-sm;
+    background: active
+        ? Theme.accent-soft
+        : (touch.has-hover ? Theme.bg-surface-hover : transparent);
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        alignment: center;
+        VerticalLayout {
+            alignment: center;
+            @children
+        }
+    }
+}
+
+component SeekBar inherits Rectangle {
+    in property <float> value: 0.0;
+    in property <length> track-height: 4px;
+    in property <length> thumb-size: 12px;
+    in property <color> thumb-color: Theme.accent;
+    callback changed(float);
+
+    height: 18px;
+    background: transparent;
+
+    property <float> clamped: max(0.0, min(1.0, root.value));
+
+    Rectangle {
+        x: 0px;
+        y: (parent.height - root.track-height) / 2;
+        width: parent.width;
+        height: root.track-height;
+        border-radius: root.track-height / 2;
+        background: Theme.slider-track;
+    }
+
+    Rectangle {
+        x: 0px;
+        y: (parent.height - root.track-height) / 2;
+        width: parent.width * root.clamped;
+        height: root.track-height;
+        border-radius: root.track-height / 2;
+        background: Theme.accent;
+    }
+
+    Rectangle {
+        x: (parent.width - root.thumb-size) * root.clamped;
+        y: (parent.height - root.thumb-size) / 2;
+        width: root.thumb-size;
+        height: root.thumb-size;
+        border-radius: root.thumb-size / 2;
+        background: root.thumb-color;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+
+        pointer-event(ev) => {
+            if (parent.width > 0px && (ev.kind == PointerEventKind.down || (self.pressed && ev.kind == PointerEventKind.move))) {
+                root.changed(max(0.0, min(1.0, self.mouse-x / parent.width)));
+            }
+        }
+    }
+}
+
+export component PlayerBar inherits Rectangle {
+    in property <string> track-title: "";
+    in property <string> track-artist: "";
+    in property <image> track-cover;
+    in property <bool> has-cover: false;
+    in property <bool> is-favourite: false;
+    in property <bool> is-playing: false;
+    in property <bool> shuffle-on: false;
+    in property <int> repeat-mode: 0;
+    in property <bool> lyrics-open: false;
+    in property <bool> muted: false;
+    in property <float> progress: 0.0;
+    in property <float> volume: 0.85;
+    in property <string> elapsed-text: "0:00";
+    in property <string> total-text: "0:00";
+
+    callback open-now-playing();
+    callback toggle-favourite();
+    callback toggle-shuffle();
+    callback prev-track();
+    callback toggle-play-pause();
+    callback next-track();
+    callback cycle-repeat();
+    callback seek-changed(float);
+    callback edit-lyrics();
+    callback toggle-lyrics();
+    callback toggle-mute();
+    callback volume-changed(float);
+
+    height: Theme.player-height;
+    background: Theme.bg-player;
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 1px;
+        background: Theme.border-subtle;
+    }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 16px;
+
+        // Left: thumbnail, title, artist, heart
+        HorizontalLayout {
+            width: 280px;
+            spacing: 12px;
+            alignment: start;
+
+            Rectangle {
+                horizontal-stretch: 1;
+                background: transparent;
+
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.open-now-playing(); }
+                }
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    alignment: start;
+
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 48px;
+                            height: 48px;
+                            border-radius: Theme.radius-sm;
+                            clip: true;
+
+                            if root.has-cover : Image {
+                                width: parent.width;
+                                height: parent.height;
+                                source: root.track-cover;
+                                image-fit: ImageFit.cover;
+                            }
+
+                            if !root.has-cover : CoverFallback {
+                                width: parent.width;
+                                height: parent.height;
+                                dark: Theme.dark-mode;
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 2px;
+                        horizontal-stretch: 1;
+
+                        Text {
+                            text: root.track-title == "" ? "Nothing playing" : root.track-title;
+                            font-size: Theme.text-body;
+                            font-weight: 700;
+                            color: Theme.text-primary;
+                            overflow: elide;
+                        }
+
+                        Text {
+                            text: root.track-artist == "" ? "Select a song to play" : root.track-artist;
+                            font-size: Theme.text-card-sub;
+                            color: Theme.text-secondary;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    size: 30px;
+                    clicked => { root.toggle-favourite(); }
+                    IconHeart {
+                        width: 15px;
+                        height: 15px;
+                        filled: root.is-favourite;
+                        icon-color: root.is-favourite ? Theme.accent : Theme.text-secondary;
+                    }
+                }
+            }
+        }
+
+        // Centre: transport controls + seek bar
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            HorizontalLayout {
+                alignment: center;
+                spacing: 12px;
+
+                IconButton {
+                    size: 32px;
+                    active: root.shuffle-on;
+                    clicked => { root.toggle-shuffle(); }
+                    IconShuffle {
+                        width: 15px;
+                        height: 15px;
+                        icon-color: root.shuffle-on ? Theme.accent : Theme.text-secondary;
+                    }
+                }
+
+                IconButton {
+                    size: 32px;
+                    clicked => { root.prev-track(); }
+                    IconPrev {
+                        width: 16px;
+                        height: 16px;
+                        icon-color: Theme.text-primary;
+                    }
+                }
+
+                Rectangle {
+                    width: 38px;
+                    height: 38px;
+                    border-radius: 19px;
+                    background: Theme.play-btn-bg;
+
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggle-play-pause(); }
+                    }
+
+                    HorizontalLayout {
+                        alignment: center;
+                        VerticalLayout {
+                            alignment: center;
+                            if !root.is-playing : IconPlay {
+                                width: 15px;
+                                height: 15px;
+                                icon-color: Theme.play-btn-fg;
+                            }
+                            if root.is-playing : IconPause {
+                                width: 14px;
+                                height: 14px;
+                                icon-color: Theme.play-btn-fg;
+                            }
+                        }
+                    }
+                }
+
+                IconButton {
+                    size: 32px;
+                    clicked => { root.next-track(); }
+                    IconNext {
+                        width: 16px;
+                        height: 16px;
+                        icon-color: Theme.text-primary;
+                    }
+                }
+
+                IconButton {
+                    size: 32px;
+                    active: root.repeat-mode > 0;
+                    clicked => { root.cycle-repeat(); }
+                    Rectangle {
+                        width: 16px;
+                        height: 16px;
+
+                        IconRepeat {
+                            width: 15px;
+                            height: 15px;
+                            icon-color: root.repeat-mode > 0 ? Theme.accent : Theme.text-secondary;
+                        }
+
+                        if root.repeat-mode == 2 : Text {
+                            x: 11px;
+                            y: -3px;
+                            text: "1";
+                            font-size: 8px;
+                            font-weight: 800;
+                            color: Theme.accent;
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                spacing: 10px;
+
+                Text {
+                    width: 34px;
+                    text: root.elapsed-text;
+                    font-size: Theme.text-time;
+                    color: Theme.text-muted;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+
+                SeekBar {
+                    width: 420px;
+                    value: root.progress;
+                    thumb-color: Theme.accent;
+                    changed(val) => { root.seek-changed(val); }
+                }
+
+                Text {
+                    width: 34px;
+                    text: root.total-text;
+                    font-size: Theme.text-time;
+                    color: Theme.text-muted;
+                    horizontal-alignment: left;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // Right: edit pencil, lyrics toggle, volume icon, volume slider
+        HorizontalLayout {
+            width: 240px;
+            alignment: end;
+            spacing: 8px;
+
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    size: 30px;
+                    clicked => { root.edit-lyrics(); }
+                    IconPencil {
+                        width: 15px;
+                        height: 15px;
+                        icon-color: Theme.text-secondary;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    size: 30px;
+                    active: root.lyrics-open;
+                    clicked => { root.toggle-lyrics(); }
+                    IconLyrics {
+                        width: 15px;
+                        height: 15px;
+                        icon-color: root.lyrics-open ? Theme.accent : Theme.text-secondary;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    size: 30px;
+                    clicked => { root.toggle-mute(); }
+                    if !root.muted && root.volume > 0.0 : IconVolume {
+                        width: 16px;
+                        height: 16px;
+                        icon-color: Theme.text-secondary;
+                    }
+                    if root.muted || root.volume == 0.0 : IconVolumeMute {
+                        width: 16px;
+                        height: 16px;
+                        icon-color: Theme.text-secondary;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                SeekBar {
+                    width: 90px;
+                    track-height: 3.5px;
+                    thumb-size: 10px;
+                    value: root.muted ? 0.0 : root.volume;
+                    thumb-color: Theme.vol-thumb;
+                    changed(val) => { root.volume-changed(val); }
+                }
+            }
+        }
+    }
+}

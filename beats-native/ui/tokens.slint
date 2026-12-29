@@ -1,0 +1,154 @@
+// Design tokens extracted from the Beats reference screenshots.
+// Style: Current only.
+// Accent: Dark theme uses teal-mint (#3bdac2); Light theme uses sky blue (#2cb9f5).
+// Font: Intentionally unset (platform default) pending user decision on bundling
+// the screenshot font vs. using Windows Segoe UI.
+
+export global Theme {
+    in-out property <bool> dark-mode: true;
+    in-out property <bool> match-album-art: true;
+    in-out property <int> fixed-accent-index: 0;
+    in-out property <bool> has-dynamic-accent: false;
+    in-out property <color> dynamic-accent: #3bdac2;
+    in-out property <color> dynamic-accent-hover: #4fe3cd;
+    in-out property <color> dynamic-accent-soft: #153330;
+
+    // Palette
+    out property <color> bg-window:        dark-mode ? #0d1112 : #f4f6f8;
+    out property <color> bg-sidebar:       dark-mode ? #121617 : #e8edf1;
+    out property <color> bg-player:        dark-mode ? #121617 : #ffffff;
+    out property <color> bg-surface:       dark-mode ? #1d2325 : #dce2e7;
+    out property <color> bg-surface-hover: dark-mode ? #252c2f : #d1d9e0;
+    out property <color> bg-card:          dark-mode ? #14191b : #ffffff;
+    out property <color> bg-card-inset:    dark-mode ? #1b2123 : #f4f6f8;
+    out property <color> bg-segment:       dark-mode ? #1f2528 : #edf0f3;
+    out property <color> bg-segment-on:    dark-mode ? #14191b : #ffffff;
+    out property <color> border-subtle:    dark-mode ? #22292b : #e2e7ec;
+    out property <color> border-control:   dark-mode ? #2d3538 : #d5dce2;
+
+    out property <color> text-primary:     dark-mode ? #f3f6f8 : #11161a;
+    out property <color> text-secondary:   dark-mode ? #8d989d : #5e6a73;
+    out property <color> text-muted:       dark-mode ? #6c777c : #7b8790;
+
+    out property <color> accent: match-album-art
+        ? (has-dynamic-accent ? dynamic-accent : (dark-mode ? #3bdac2 : #2cb9f5))
+        : (fixed-accent-index == 0 ? #ef5a44
+          : fixed-accent-index == 1 ? #6366f1
+          : fixed-accent-index == 2 ? #10b981
+          : fixed-accent-index == 3 ? #06b6d4
+          : fixed-accent-index == 4 ? #f59e0b
+          : #f43f5e);
+    out property <color> accent-hover: match-album-art
+        ? (has-dynamic-accent ? dynamic-accent-hover : (dark-mode ? #4fe3cd : #45c3f7))
+        : (fixed-accent-index == 0 ? #f26d59
+          : fixed-accent-index == 1 ? #787bf3
+          : fixed-accent-index == 2 ? #24c790
+          : fixed-accent-index == 3 ? #22c5de
+          : fixed-accent-index == 4 ? #f7a928
+          : #f65672);
+    out property <color> accent-soft: match-album-art
+        ? (has-dynamic-accent ? dynamic-accent-soft : (dark-mode ? #153330 : #e2f5fe))
+        : (fixed-accent-index == 0 ? (dark-mode ? #ef5a442b : #ef5a441f)
+          : fixed-accent-index == 1 ? (dark-mode ? #6366f12b : #6366f11f)
+          : fixed-accent-index == 2 ? (dark-mode ? #10b9812b : #10b9811f)
+          : fixed-accent-index == 3 ? (dark-mode ? #06b6d42b : #06b6d41f)
+          : fixed-accent-index == 4 ? (dark-mode ? #f59e0b2b : #f59e0b1f)
+          : (dark-mode ? #f43f5e2b : #f43f5e1f));
+    out property <color> accent-on:        #ffffff;
+
+    // Now Playing, fallback cover overlay, toast, and modal tokens
+    out property <color> np-bg-start-default: dark-mode ? #163332 : #cfe5ec;
+    out property <color> np-bg-end-default:   dark-mode ? #0b1416 : #f0f5f7;
+    out property <color> np-blur-dim-top:     dark-mode ? #080b0d8c : #f4f6f89e;
+    out property <color> np-blur-dim-bottom:  dark-mode ? #080b0dcc : #f4f6f8c8;
+    out property <color> np-ctrl-bg:          dark-mode ? #ffffff18 : #0e141812;
+    out property <color> np-ctrl-hover:       dark-mode ? #ffffff28 : #0e14181f;
+    out property <color> np-ctrl-border:      dark-mode ? #ffffff22 : #0e14181a;
+    out property <color> np-text-primary:     dark-mode ? #ffffff : #11161a;
+    out property <color> np-text-muted:       dark-mode ? #ffffffb8 : #475569;
+    out property <color> np-lyric-dim:        dark-mode ? #ffffff5c : #11161a55;
+    out property <color> np-lyric-near:       dark-mode ? #ffffff99 : #11161a8c;
+    out property <color> cover-scrim-top:     #00000000;
+    out property <color> cover-scrim-bottom:  #000000c8;
+    out property <color> cover-overlay-title: #ffffff;
+    out property <color> cover-overlay-sub:   #ffffffcc;
+    out property <color> modal-backdrop:      #0000008c;
+    out property <color> toast-bg:            dark-mode ? #151b1de8 : #11161ae8;
+    out property <color> toast-border:        #ffffff24;
+    out property <color> toast-text:          #f8fafc;
+    out property <color> danger-bg:           #dc2626;
+    out property <color> danger-hover:        #ef4444;
+    out property <color> danger-text:         #ffffff;
+
+    out property <color> play-btn-bg:      dark-mode ? #ffffff : #0e1418;
+    out property <color> play-btn-fg:      dark-mode ? #0d1112 : #ffffff;
+
+    out property <color> slider-track:     dark-mode ? #2d3437 : #d6dce1;
+    out property <color> vol-thumb:        dark-mode ? #f3f6f8 : #0e1418;
+
+    out property <color> warn-bg:          dark-mode ? #2a2112 : #fcf2e3;
+    out property <color> warn-border:      dark-mode ? #6b4b16 : #f4ce93;
+    out property <color> warn-heading:     dark-mode ? #f5b63b : #f0a500;
+    out property <color> warn-text:        dark-mode ? #f2c97d : #8a4b08;
+
+    out property <color> error-bg:         dark-mode ? #3a1f22 : #fdecea;
+    out property <color> error-border:     dark-mode ? #6e3137 : #f3b8b2;
+    out property <color> error-text:       dark-mode ? #f7b8b8 : #8c2620;
+
+    // Appearance accent swatch presets (in exact screenshot order)
+    out property <color> swatch-red:       #ef5a44;
+    out property <color> swatch-indigo:    #6366f1;
+    out property <color> swatch-green:     #10b981;
+    out property <color> swatch-cyan:      #06b6d4;
+    out property <color> swatch-amber:     #f59e0b;
+    out property <color> swatch-pink:      #f43f5e;
+
+    // Layout metrics
+    out property <length> sidebar-width:   216px;
+    out property <length> player-height:   76px;
+    out property <length> np-cover-lyrics-gap: 72px;
+    out property <length> np-lyric-active-size: 22px;
+    out property <length> np-lyric-inactive-size: 16px;
+    out property <length> np-lyric-row-height: 46px;
+    out property <length> np-lyric-active-row-height: 66px;
+    out property <length> np-lyric-centre-active-size: 28px;
+    out property <length> np-lyric-centre-inactive-size: 20px;
+    out property <length> np-lyric-centre-row-height: 60px;
+    out property <length> np-lyric-centre-active-row-height: 88px;
+    out property <length> np-lyric-row-v-padding: 6px;
+    out property <length> radius-sm:       8px;
+    out property <length> radius-md:       10px;
+    out property <length> radius-lg:       12px;
+    out property <length> radius-card:     16px;
+    out property <length> radius-pill:     20px;
+
+    // Font sizes
+    out property <length> text-page-title: 32px;
+    out property <length> text-section:    16px;
+    out property <length> text-brand:      16px;
+    out property <length> text-body:       13px;
+    out property <length> text-nav:        13.5px;
+    out property <length> text-card-title: 12.5px;
+    out property <length> text-card-sub:   11.5px;
+    out property <length> text-caption:    11px;
+    out property <length> text-time:       10.5px;
+}
+
+export struct TrackCardData {
+    id: int,
+    title: string,
+    artist: string,
+    album: string,
+    duration: string,
+    cover: image,
+    has-cover: bool,
+    is-favourite: bool,
+}
+
+export struct AlbumCardData {
+    id: int,
+    title: string,
+    artist: string,
+    cover: image,
+    has-cover: bool,
+}
